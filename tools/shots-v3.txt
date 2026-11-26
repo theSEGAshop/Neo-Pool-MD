@@ -1,0 +1,69 @@
+# shot defaults and the call shot: 25% power and a dead-centre strike at the start of every shot, the
+# 64-step power bar, spin moved off centre; 10-ball: the obvious pocket called (blinking ball at the
+# pocket, CALL n > XX), then B+C calling another pocket
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+sramclear
+reset
+wait 645
+wait 70
+tap U
+tap R
+tap R
+wait 4
+tap A
+wait 30
+tap A
+wait 10
+shot V01-power-25pct-spin-centre
+hold U 18
+wait 2
+shot V02-power-fine-steps
+hold BD 3
+wait 2
+hold BD 3
+wait 2
+hold BD 3
+wait 2
+hold BD 3
+wait 2
+hold BD 3
+wait 2
+hold BD 3
+wait 2
+hold BD 3
+wait 2
+hold BL 3
+wait 2
+hold BL 3
+wait 2
+hold BL 3
+wait 2
+hold BL 3
+wait 2
+hold BL 3
+wait 4
+shot V03-spin-draw-left
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+wait 4
+tap A
+wait 30
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot V04a-call-pocket-obvious
+wait 16
+shot V04b-call-pocket-obvious
+hold BC 3
+wait 2
+shot V05a-call-pocket-changed
+wait 16
+shot V05b-call-pocket-changed

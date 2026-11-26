@@ -1,0 +1,24 @@
+# The theSEGAshop boot splash (src/splash.c, tools/gen_splash.py), frames from power-on (boot adds about
+# 25 frames before the splash's frame 0).
+wait 70
+shot SP01-lamp-on
+wait 60
+shot SP02-cue-feathers
+wait 70
+shot SP03-the
+wait 60
+shot SP04-shop-8ball-cut
+wait 70
+shot SP05-spit
+wait 60
+shot SP06-eruption
+wait 70
+shot SP07-wave-shine
+wait 60
+shot SP08-dimmed
+wait 60
+shot SP09-rewind
+wait 60
+shot SP10-rewind-late
+wait 60
+shot SP11-lights-off

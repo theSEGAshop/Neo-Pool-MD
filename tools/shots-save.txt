@@ -1,0 +1,93 @@
+# save + stats: a new profile through name entry, a 9-ball game (DAN v a guest at the same pad), quit
+# through the pause menu (hold START, QUIT TO MENU, YES; counted as abandoned), the stats
+# pages, then a console reset (the stats must still be there). shots-save2.txt then starts a fresh emulator
+# with the saved battery RAM (a power cycle) and checks again.
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+sramclear
+reset
+wait 645
+wait 70
+tap B
+wait 6
+shot S01-stats-empty-slot
+tap A
+wait 6
+tap R
+tap R
+tap R
+tap A
+tap L
+tap L
+tap L
+tap A
+tap D
+tap A
+wait 2
+shot S02-name-entry
+tap S
+wait 10
+shot S03-stats-new-profile
+tap B
+wait 4
+tap R
+tap R
+wait 4
+tap A
+wait 4
+tap R
+wait 4
+shot S04-player-select
+tap A
+wait 30
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+hold S 34
+wait 2
+tap D
+tap A
+wait 4
+tap D
+wait 2
+shot S05-pause-quit-confirm
+tap A
+wait 40
+tap B
+wait 10
+shot S06-stats-p1-overall
+tap D
+wait 4
+shot S07-stats-p2-fouls-cpu
+tap D
+wait 4
+shot S08-stats-p3-games
+tap D
+wait 4
+shot S09-stats-p4-games
+tap D
+wait 4
+sramsave /tmp/np-shots/save.srm
+reset
+wait 645
+wait 70
+tap B
+wait 10
+shot S10-stats-after-reset

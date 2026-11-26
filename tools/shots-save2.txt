@@ -1,0 +1,10 @@
+# the second half of shots-save.txt: a fresh emulator (power cycle) with its saved battery RAM
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+sramload /tmp/np-shots/save.srm
+reset
+wait 645
+wait 70
+tap B
+wait 10
+shot S11-stats-after-power-cycle

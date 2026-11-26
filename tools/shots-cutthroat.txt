@@ -1,0 +1,51 @@
+# cut-throat group choice (P1 v 2 CPUs): the first player to pot after the break chooses a group,
+# the second chooses from the two left, the third gets the last. Frames found by tracing main.c's
+# choose_sel; the run is deterministic.
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+tap A
+wait 30
+tap A
+wait 4
+hold U 60
+tap A
+wait 300
+tap A
+wait 4
+hold U 30
+tap A
+wait 300
+tap A
+wait 4
+hold U 30
+tap A
+wait 6
+shot CT01-cutthroat-first-choice
+wait 44
+shot CT02-cutthroat-group-taken
+wait 250
+tap A
+wait 4
+hold U 30
+tap A
+wait 141
+shot CT03-cutthroat-second-choice
+wait 44
+shot CT04-cutthroat-groups-set
+wait 115

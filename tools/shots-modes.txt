@@ -1,0 +1,492 @@
+# every game mode: its menu page (opponent set to the CPU), the break and a few visits in
+# (tools/shots.sh; the human seat places the cue ball and shoots at full power, the CPU plays the rest)
+# ---- english
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+sramclear
+reset
+wait 645
+wait 70
+tap D
+tap D
+tap D
+tap D
+tap R
+tap R
+wait 4
+shot M01-menu-english
+tap A
+wait 30
+shot G01-english-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G01-english-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G01-english-c-play
+# ---- us8
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap D
+tap R
+tap R
+wait 4
+shot M02-menu-us8
+tap A
+wait 30
+shot G02-us8-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G02-us8-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G02-us8-c-play
+# ---- 9ball
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+shot M03-menu-9ball
+tap A
+wait 30
+shot G03-9ball-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G03-9ball-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G03-9ball-c-play
+# ---- 10ball
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+shot M04-menu-10ball
+tap A
+wait 30
+shot G04-10ball-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G04-10ball-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G04-10ball-c-play
+# ---- 7ball
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+shot M05-menu-7ball
+tap A
+wait 30
+shot G05-7ball-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G05-7ball-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G05-7ball-c-play
+# ---- rotation
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+shot M06-menu-rotation
+tap A
+wait 30
+shot G06-rotation-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G06-rotation-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G06-rotation-c-play
+# ---- straight141
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+shot M07-menu-straight141
+tap A
+wait 30
+shot G07-straight141-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G07-straight141-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G07-straight141-c-play
+# ---- onepocket
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+shot M08-menu-onepocket
+tap A
+wait 30
+shot G08-onepocket-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G08-onepocket-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G08-onepocket-c-play
+# ---- cutthroat
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+shot M09-menu-cutthroat
+tap A
+wait 30
+shot G09-cutthroat-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G09-cutthroat-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G09-cutthroat-c-play
+# ---- killer
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap D
+tap D
+tap R
+tap R
+wait 4
+shot M10-menu-killer
+tap A
+wait 30
+shot G10-killer-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G10-killer-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G10-killer-c-play
+# ---- 3ball
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap D
+tap D
+tap R
+wait 4
+shot M11-menu-3ball
+tap A
+wait 30
+shot G11-3ball-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G11-3ball-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G11-3ball-c-play
+# ---- practice
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+tap R
+
+wait 4
+shot M12-menu-practice
+tap A
+wait 30
+shot G12-practice-a-start
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G12-practice-b-after-break
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot G12-practice-c-play

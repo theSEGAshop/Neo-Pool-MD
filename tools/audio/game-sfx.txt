@@ -1,0 +1,32 @@
+# Gameplay with the music OFF (C twice: POP, OFF): menu sounds, then a break vs the CPU and its turns:
+# cue strikes, clicks, cushions, pockets, ball return, fouls.
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+wait 60
+wav game-sfx.wav
+tap C
+tap C
+wait 20
+tap U
+tap R
+wait 4
+tap A
+wait 20
+hold UL 24
+wait 2
+tap A
+wait 10
+tap U
+tap U
+tap U
+tap U
+wait 10
+tap C
+wait 4
+tap C
+wait 4
+hold L 50
+wait 4
+tap A
+wait 3300
+wavend

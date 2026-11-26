@@ -1,0 +1,8 @@
+# C on the title: TRANCE -> POP (restarts the music)
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+wait 60
+tap C
+wav track-pop.wav
+wait 5660
+wavend

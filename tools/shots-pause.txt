@@ -1,0 +1,44 @@
+# pause menu: a tap of START while the balls roll (frozen mid-shot), resume, then holding START while
+# aiming (cueing mode must not toggle), QUIT TO MENU and its confirm, back at the title
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+tap D
+tap R
+tap R
+wait 4
+tap A
+wait 30
+tap A
+wait 4
+hold U 60
+tap A
+wait 16
+tap S
+wait 4
+shot Z01-pause-balls-rolling
+wait 90
+shot Z02-pause-still-frozen
+tap S
+wait 4
+shot Z03-resumed
+wait 1000
+shot Z04-before-hold
+hold S 34
+wait 2
+shot Z05-pause-hold-start
+tap D
+wait 2
+shot Z06-pause-quit-selected
+tap A
+wait 2
+shot Z07-pause-quit-confirm
+tap D
+tap A
+wait 40
+shot Z08-back-at-title

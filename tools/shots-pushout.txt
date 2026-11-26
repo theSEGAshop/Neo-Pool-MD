@@ -1,0 +1,27 @@
+# 9-ball push-out, two players at one pad: the break, the push-out offer on the next shot, the push
+# (B held + A), the opponent's play-or-pass decision, and passing it back with C
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+sramclear
+reset
+wait 645
+wait 70
+tap R
+tap R
+wait 4
+tap A
+wait 30
+tap A
+wait 4
+hold U 60
+tap A
+wait 420
+shot X01-9ball-pushout-offered
+hold L 12
+wait 2
+hold BA 3
+wait 420
+shot X02-9ball-pushout-decide
+tap C
+wait 30
+shot X03-9ball-pushout-passed-back

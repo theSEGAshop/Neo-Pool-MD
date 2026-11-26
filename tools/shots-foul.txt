@@ -1,0 +1,17 @@
+# Second scenario: aim the break shot into the top-left pocket (in-off foul).
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+wait 60
+tap A
+wait 20
+tap A
+wait 10
+hold L 78
+wait 4
+hold U 60
+shot 12-aim-at-pocket
+tap A
+wait 6
+shot 13-cue-pot-animation
+wait 30
+shot 14-foul-in-off

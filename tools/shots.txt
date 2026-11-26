@@ -1,0 +1,48 @@
+# Screenshot scenario for tools/shots.sh (see tools/mdshot.c for the commands).
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+wait 90
+shot 01-title
+tap U
+tap R
+tap R
+wait 4
+shot 02-title-vs-cpu
+tap A
+wait 20
+hold UL 24
+wait 2
+shot 03-place-cue
+tap A
+wait 10
+hold U 60
+hold BR 3
+wait 2
+hold BR 3
+wait 2
+hold BU 3
+wait 2
+hold BU 3
+wait 2
+hold BU 3
+wait 4
+shot 04-aim-power-spin
+tap C
+wait 4
+shot 05-focus-next-ball
+tap C
+wait 4
+hold L 50
+wait 4
+shot 06-aim-free
+tap A
+wait 30
+shot 07-break
+wait 1500
+shot 08-after-break
+wait 300
+shot 09-later
+wait 600
+shot 10-later
+wait 900
+shot 11-later

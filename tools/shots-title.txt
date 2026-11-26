@@ -1,0 +1,40 @@
+# Title screen (src/title.c): the logo zoom, the ring at several points of its turn, then each menu
+# option changed in turn. The ring turns 1/256 every 2 frames: 64 frames = 1/8 turn = 45 degrees.
+# (boot takes about 25 frames before the title's first frame)
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+wait 36
+shot T01-logo-zoom-a
+wait 10
+shot T02-logo-zoom-b
+wait 40
+shot T03-ring-a
+wait 64
+shot T04-ring-b-45deg-on
+wait 64
+shot T05-ring-c-90deg-on
+wait 64
+shot T06-ring-d-135deg-on
+wait 3
+tap D
+tap R
+wait 4
+shot T07-ball-in-hand-off
+tap D
+tap R
+wait 4
+shot T08-shots-after-foul-1
+tap D
+tap R
+wait 4
+shot T09-black-on-break-rerack
+tap D
+tap R
+wait 4
+shot T10-opponent-cpu
+tap D
+wait 4
+shot T11-cursor-wraps-to-top
+tap A
+wait 30
+shot T12-match-started

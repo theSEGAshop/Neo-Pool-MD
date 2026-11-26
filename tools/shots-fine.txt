@@ -1,0 +1,23 @@
+# Third scenario: normal aim vs the FINE AIM (cueing) mode, on the break.
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+wait 60
+tap A
+wait 20
+tap A
+wait 10
+tap L
+wait 4
+shot 15-aim-normal
+tap S
+wait 4
+shot 16-fine-aim
+hold R 120
+wait 4
+shot 17-fine-aim-nudged
+tap C
+wait 4
+shot 18-fine-aim-ball-centre
+tap A
+wait 20
+shot 19-fine-shot

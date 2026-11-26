@@ -1,0 +1,4 @@
+# The theSEGAshop boot splash jingle (res/music/splash.vgm), from power-on to the title.
+wav splash.wav
+wait 680
+wavend

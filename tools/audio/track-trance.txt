@@ -1,0 +1,7 @@
+# Title music (TRANCE is the default), the whole track from the start.
+# the theSEGAshop boot splash plays first (src/splash.c): SPL_TOTAL + 1 frames, then the title as before
+wait 645
+wait 22
+wav track-trance.wav
+wait 6300
+wavend
