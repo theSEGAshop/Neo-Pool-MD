@@ -1,0 +1,3 @@
+All sound effects in this directory are synthesised from scratch by tools/gen_sfx.py
+(procedural modal/impact synthesis, filtered noise, FM bells). No recorded or third-party
+samples are used. They are original work made for Neo-Pool and need no attribution.
