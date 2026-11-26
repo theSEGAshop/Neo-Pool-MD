@@ -1,0 +1,1458 @@
+/* Title screen, ported from the Neo Geo original (reference/neogeo-src/main.c).
+ *
+ * Neo Geo                                   Mega Drive
+ *   background sprites (argyle, panel, band)  BG_B, low priority (res/title_art.h, PAL0/PAL1)
+ *   16 ball + 16 shadow sprites, ring         32 16x16 sprites, low priority (PAL3)
+ *   logo: 14 shrinkable sprite columns        BG_A, high priority; the 40-frame zoom pre-rendered
+ *   fix layer text                            BG_A, high priority (unscii8 + shadow, PAL2)
+ * Neon studs (bg palette slots 14/15) and the logo's chrome ramp are animated exactly as in
+ * animate_palettes(); the ring is draw_title()'s code line for line. */
+#include <stdint.h>
+#include <genesis.h>
+#include "aim.h"
+#include "title.h"
+#include "audio.h"
+#include "minifmt.h"
+#include "link_md.h"
+#include "../res/title_art.h"
+
+#define NUM_RING     16
+#define LOGO_INTRO   TA_LOGO_FRAMES
+
+static u16 anim_tick, logo_t;
+static u8 setup_row;
+static bool ring_on;
+static bool panel_tall;               /* the stats/name screens' taller panel is drawn (set_panel) */
+typedef enum { TS_MENU, TS_PLAYERS, TS_STATS, TS_NAME, TS_OPTIONS, TS_MUSIC, TS_LIBRARY, TS_GENRE,
+               TS_NEW, TS_PASS, TS_EDIT, TS_MEMORY, TS_DELETE, TS_SURE, TS_LINK, TS_NET } tscreen_t;
+static tscreen_t screen;
+
+static s16 ring_x[NUM_RING], ring_y[NUM_RING];
+static u16 t_bg, t_font, t_ball, t_logo[2];
+static char text_cache[28][39];
+
+/* ------------------------------------------------------------------ text (the Neo Geo fix layer) */
+
+/* "Important" lines (put_hi: the warnings and notes on the Memory, Delete, Edit and ARE YOU SURE?
+ * screens) are drawn in PAL3, whose font colours (12 text, 15 shadow) shimmer on those screens (the
+ * ball ring, PAL3's usual user, is hidden there), with a bright sweep (characters in plain PAL2 white)
+ * that runs diagonally down through them now and then. A row is only written when its text or the
+ * sweep over it changes, and never blanked first. */
+static u32 hi_rows;                   /* rows drawn as important */
+static s16 hi_sweep_at[28];           /* sweep column each important row was last drawn with */
+static s16 hi_sweep;                  /* the sweep's column on the first row (off the line: no sweep) */
+#define HI_BAND 4                     /* characters lit by the sweep */
+#define HI_STAGGER 3                  /* columns the sweep trails per row down the screen */
+
+static s16 sweep_col(u16 row) { return (s16)(hi_sweep - ((s16)row - 8) * HI_STAGGER); }   /* row 8: the panel's top */
+
+static void write_row(u16 row)
+{
+    static u16 attr[38];
+    const bool hi = (hi_rows >> row) & 1;
+    const s16 sc = sweep_col(row);
+    for (u16 i = 0; i < 38; i++) {
+        u8 c = (u8)text_cache[row][i];
+        if (c < TA_FONT_FIRST || c >= TA_FONT_FIRST + TA_FONT_TILES) c = ' ';
+        const bool lit = hi && (s16)i >= sc && (s16)i < sc + HI_BAND;
+        attr[i] = TILE_ATTR_FULL(hi && !lit ? PAL3 : PAL2, TRUE, FALSE, FALSE, t_font + c - TA_FONT_FIRST);
+    }
+    hi_sweep_at[row] = sc;
+    VDP_setTileMapDataRow(BG_A, attr, row, 1, 38, CPU);
+}
+
+static void put_text(u16 row, const char *s, bool hi)
+{
+    char buf[39];
+    u16 n = 0;
+    while (s[n] && n < 38) { buf[n] = s[n]; n++; }
+    while (n < 38) buf[n++] = ' ';
+    buf[38] = 0;
+    bool same = (((hi_rows >> row) & 1) == hi);         /* SGDK has no memcmp */
+    for (u16 i = 0; same && i < 39; i++) if (text_cache[row][i] != buf[i]) same = FALSE;
+    if (same) return;
+    memcpy(text_cache[row], buf, 39);
+    if (hi) hi_rows |= 1ul << row; else hi_rows &= ~(1ul << row);
+    write_row(row);
+}
+
+static void put_line(u16 row, const char *s) { put_text(row, s, FALSE); }
+static void put_hi(u16 row, const char *s) { put_text(row, s, TRUE); }
+
+/* once a frame: the shimmer and flicker (PAL3 font colours, only while the ring is hidden) and the sweep */
+static void hi_update(bool ring)
+{
+    const u16 t = anim_tick;
+    hi_sweep = (s16)((t % 240) / 2) - HI_BAND;         /* a line crossed in about 1.3 s, down to row 21, then a rest */
+    if (hi_rows) for (u16 r = 0; r < 28; r++) {
+        if (!((hi_rows >> r) & 1)) continue;
+        s16 sc = sweep_col(r);
+        if (sc < -HI_BAND || sc > 38) sc = -64;          /* off the line: drawn the same */
+        s16 was = hi_sweep_at[r];
+        if (was < -HI_BAND || was > 38) was = -64;
+        if (sc != was) write_row(r);
+    }
+    if (ring || (t & 1)) return;
+    /* amber -> gold -> white-hot -> back (MD 0BGR), and a stutter of 2-3 dark blinks every few seconds */
+    static const u16 glow[8] = { 0x004E, 0x006E, 0x028E, 0x02AE, 0x04CE, 0x08EE, 0x04CE, 0x02AE };
+    u16 col[1] = { glow[(t >> 3) & 7] };
+    const u16 f = t % 337;
+    if (f == 40 || f == 46 || f == 220 || f == 224 || f == 230) col[0] = 0x0024;
+    static const u16 shadow[1] = { 0x0420 };
+    PAL_setColors(3 * 16 + 12, col, 1, DMA_QUEUE);
+    PAL_setColors(3 * 16 + 15, shadow, 1, DMA_QUEUE);
+}
+
+static void hi_reset_palette(void)                     /* the ring's own colours back */
+{
+    PAL_setColors(3 * 16 + 12, &ta_pal3[12], 1, DMA_QUEUE);
+    PAL_setColors(3 * 16 + 15, &ta_pal3[15], 1, DMA_QUEUE);
+}
+
+/* draw_text and the other menu screens: further down (they need the input state) */
+
+/* ------------------------------------------------------------------ palettes */
+
+static u16 c12_to_md(u16 w)       /* Neo Geo 0x0RGB (4 bits each) -> MD 0x0BGR (3 bits each) */
+{
+    return (u16)((ta_c4to3[w & 15] << 9) | (ta_c4to3[(w >> 4) & 15] << 5) | (ta_c4to3[(w >> 8) & 15] << 1));
+}
+
+static void animate_palettes(void)
+{
+    const u16 t = anim_tick;
+    if ((t & 3) == 0) {
+        static u16 neon[2];
+        u8 p = (u8)((t >> 2) & 15), tri = p < 8 ? p : (u8)(15 - p);       /* 0..7..0 */
+        u16 a = (u16)(((tri >> 2) << 8) | ((8 + tri) << 4) | (10 + (tri >> 1)));
+        u16 b = (u16)(((8 + (7 - tri)) << 8) | (((7 - tri) >> 2) << 4) | (9 + ((7 - tri) >> 1)));
+        neon[0] = c12_to_md(a); neon[1] = c12_to_md(b);
+        PAL_setColors(0 * 16 + TA_NEON_A, neon, 2, DMA_QUEUE);           /* both background palettes */
+        PAL_setColors(1 * 16 + TA_NEON_A, neon, 2, DMA_QUEUE);
+    }
+    if ((t % 3) == 0) {
+        static u16 ramp[11];
+        u8 ph = (u8)((t / 3) % 11);
+        for (u8 i = 0; i < 11; i++) ramp[i] = ta_logo_ramp[(i + ph) % 11];
+        PAL_setColors(2 * 16 + 1, ramp, 11, DMA_QUEUE);
+    }
+}
+
+/* ------------------------------------------------------------------ logo zoom */
+
+static void logo_show(u16 frame)       /* frame 0..LOGO_INTRO-1 of the pre-rendered shrink */
+{
+    static u32 tiles[TA_LOGO_SLOT * 8];
+    static u16 map[TA_LOGO_TW * TA_LOGO_TH];
+    const u16 buf = t_logo[frame & 1];                 /* double buffered: the shown frame's tiles stay put */
+    const u16 first = ta_logo_foff[frame], n = ta_logo_foff[frame + 1] - first;
+    for (u16 i = 0; i < n; i++)
+        memcpy(&tiles[i * 8], &ta_logo_tiles[ta_logo_ftiles[first + i] * 8], 32);
+    if (n) VDP_loadTileData(tiles, buf + 1, n, DMA_QUEUE);
+    const u8 *m = ta_logo_fmap[frame];
+    for (u16 i = 0; i < TA_LOGO_TW * TA_LOGO_TH; i++)
+        map[i] = m[i] ? TILE_ATTR_FULL(PAL2, TRUE, FALSE, FALSE, buf + m[i]) : 0;
+    VDP_setTileMapDataRect(BG_A, map, TA_LOGO_TX, TA_LOGO_TY, TA_LOGO_TW, TA_LOGO_TH, TA_LOGO_TW, DMA_QUEUE);
+}
+
+/* ------------------------------------------------------------------ ring of balls */
+
+static void ring_update(void)
+{
+    /* draw_title(): the orbit advances every other frame; ball id sits id/16 of a turn round (aim_dir's
+     * 256-step circle), so the 16 balls are 22.5 degrees apart and the ring turns 1/256 every 2 frames
+     * (a full turn in 512 frames, 8.5 s); ellipse 138 x 84 px around (160, 104) */
+    if ((anim_tick & 1) == 0) {
+        for (u8 id = 0; id < NUM_RING; id++) {
+            fx dx, dy;
+            aim_dir((u8)((anim_tick >> 1) + id * 16), &dx, &dy);
+            ring_x[id] = (s16)(160 + (s16)(((int16_t)(dx >> 8) * 138) >> 8));
+            ring_y[id] = (s16)(104 + (s16)(((int16_t)(dy >> 8) * 84) >> 8));
+        }
+    }
+    /* sprite list: the balls in front, then their shadows (the Neo Geo puts the shadow sprites in lower
+     * slots, i.e. behind every ball); both at x - 7, y - 7 as in the original */
+    VDPSprite *sp = vdpSpriteCache;
+    for (u16 pass = 0; pass < 2; pass++) {
+        for (u8 id = 0; id < NUM_RING; id++, sp++) {
+            u16 kind = pass ? 4 : id == 0 ? 0 : id == 15 ? 3 : id <= 7 ? 1 : 2;   /* cue, red, yellow, black */
+            sp->y = (u16)(ring_y[id] - 7 + 0x80);
+            sp->size_link = (u16)((SPRITE_SIZE(2, 2) << 8) | (u16)(sp - vdpSpriteCache + 1));
+            sp->attribut = TILE_ATTR_FULL(PAL3, FALSE, FALSE, FALSE, t_ball + kind * 4);
+            sp->x = (u16)(ring_x[id] - 7 + 0x80);
+        }
+    }
+    sp[-1].size_link &= 0xFF00;                        /* end of the list */
+    VDP_updateSprites(2 * NUM_RING, DMA_QUEUE);
+}
+
+/* ------------------------------------------------------------------ entry points */
+
+void title_enter(void)
+{
+    VDP_setScreenWidth320();
+    VDP_setPlaneSize(64, 32, TRUE);
+    VDP_setHilightShadow(FALSE);
+    PAL_setColors(0, palette_black, 64, CPU);
+    VDP_clearPlane(BG_A, TRUE);
+    VDP_clearPlane(BG_B, TRUE);
+    VDP_resetSprites();
+
+    u16 idx = TILE_USER_INDEX;
+    t_bg = idx;     idx += TA_BG_TILES;
+    t_font = idx;   idx += TA_FONT_TILES;
+    t_ball = idx;   idx += 5 * 4;
+    t_logo[0] = idx; idx += TA_LOGO_SLOT;
+    t_logo[1] = idx; idx += TA_LOGO_SLOT;
+    if (idx > TILE_USER_MAX_INDEX) SYS_die("VRAM: title tiles");
+    VDP_loadTileData(ta_bg_tiles, t_bg, TA_BG_TILES, DMA);
+    VDP_loadTileData(ta_font, t_font, TA_FONT_TILES, DMA);
+    VDP_loadTileData(ta_ball_tiles, t_ball, 5 * 4, DMA);
+
+    /* background on BG_B: generated map entries carry the palette (0/1) in bits 13-14 */
+    static u16 row[40];
+    for (u16 y = 0; y < 28; y++) {
+        for (u16 x = 0; x < 40; x++) row[x] = (u16)(ta_bg_map[y * 40 + x] + t_bg);
+        VDP_setTileMapDataRow(BG_B, row, y, 0, 40, CPU);
+    }
+    VDP_setBackgroundColor(0);                         /* PAL0 colour 0: the carpet's base navy */
+
+    memset(text_cache, 0, sizeof text_cache);
+    hi_rows = 0;
+    panel_tall = FALSE;
+    screen = TS_MENU;
+    anim_tick = 0; logo_t = 0; setup_row = 0; ring_on = TRUE;
+    for (u8 id = 0; id < NUM_RING; id++) { ring_x[id] = -64; ring_y[id] = -64; }
+
+    PAL_setColors(0, ta_bg_pal, 32, CPU);
+    PAL_setColors(32, ta_pal2, 16, CPU);
+    PAL_setColors(48, ta_pal3, 16, CPU);
+}
+
+
+/* The background's panel (rows 7-15) holds a header and five text rows. The stats and name screens
+ * need more, so for them it is rebuilt taller from its own rows: top edge (7), header bar (8), the
+ * interior's 4-row texture repeated over rows 9-19, the separator (20), one interior row for the page
+ * label (21) and the bottom edge (22), just above the band. Only the panel's columns (2-37) change. */
+#define TALL_LAST_TEXT 19
+
+
+static void bg_row(u16 y, u16 src)
+{
+    static u16 row[40];
+    for (u16 x = 0; x < 40; x++) row[x] = (u16)(ta_bg_map[y * 40 + x] + t_bg);
+    if (src != y) for (u16 x = 2; x < 38; x++) row[x] = (u16)(ta_bg_map[src * 40 + x] + t_bg);
+    VDP_setTileMapDataRow(BG_B, row, y, 0, 40, CPU);
+}
+
+static void set_panel(bool tall)
+{
+    if (tall == panel_tall) return;
+    panel_tall = tall;
+    for (u16 y = 9; y <= 23; y++) {
+        u16 src = y;
+        if (tall) {
+            if (y <= TALL_LAST_TEXT) src = (u16)(9 + (y - 9) % 4);
+            else if (y == 20) src = 13;
+            else if (y == 21) src = 14;
+            else if (y == 22) src = 15;
+        }
+        bg_row(y, src);
+    }
+}
+
+/* ------------------------------------------------------------------ menus (not in the original) */
+
+/* The original menu was the English 8-ball rules panel. Here its header bar names the game mode (row 0,
+ * LEFT/RIGHT changes it) and the four rows below hold that mode's options, in the original's layout. */
+static u8 prow, stats_slot, stats_page, name_len, grid_x, grid_y, name_slot;
+static bool name_cpu, name_new;
+static char name_buf[NAME_LEN + 1];
+
+enum { O_BIH, O_SHOTS, O_BLACK, O_OPP, O_PUSH, O_THREE, O_TARGET, O_PLAYERS, O_CPUS, O_LEVEL, O_END = 0xFF };
+static const u8 mode_opts[GM_COUNT][5] = {
+    { O_BIH, O_SHOTS, O_BLACK, O_OPP, O_END },        /* English: the original four rows */
+    { O_OPP, O_END },                                 /* US 8-ball */
+    { O_OPP, O_PUSH, O_THREE, O_END },                /* 9-ball */
+    { O_OPP, O_PUSH, O_THREE, O_END },                /* 10-ball */
+    { O_OPP, O_PUSH, O_THREE, O_END },                /* 7-ball */
+    { O_OPP, O_END },                                 /* rotation */
+    { O_OPP, O_TARGET, O_THREE, O_END },              /* 14.1 */
+    { O_OPP, O_TARGET, O_THREE, O_END },              /* one pocket */
+    { O_CPUS, O_LEVEL, O_END },                       /* cut-throat */
+    { O_PLAYERS, O_CPUS, O_TARGET, O_LEVEL },         /* killer */
+    { O_PLAYERS, O_CPUS, O_TARGET, O_LEVEL },         /* 3-ball */
+    { O_TARGET, O_END },                              /* practice */
+};
+static const char *const mode_desc[GM_COUNT] = {
+    "REDS V YELLOWS - BLACK TO FINISH", "SOLIDS V STRIPES - THEN THE 8", "LOWEST BALL FIRST - POT THE 9",
+    "CALL YOUR BALL - POT THE 10", "LOWEST BALL FIRST - POT THE 7", "LOWEST FIRST - FIRST TO 61 POINTS",
+    "CALL A BALL - A POINT A BALL", "8 BALLS IN YOUR FOOT POCKET", "KEEP YOURS, POT THEIRS - 3 PLAYERS",
+    "ONE SHOT EACH - POT OR LOSE A LIFE", "3 BALLS IN THE FEWEST STROKES", "FREE PLAY - NO FOULS",
+};
+static const char *const level_name[3] = { "EASY", "NORMAL", "PRO" };
+
+static u8 n_opts(u8 mode) { u8 n = 0; while (n < 5 && mode_opts[mode][n] != O_END) n++; return n > 4 ? 4 : n; }
+
+static const u8 t141[] = { 25, 50, 75, 100, 150 }, t1p[] = { 8, 6, 4 }, t3b[] = { 6, 8, 10, 15, 20 };
+
+static void cycle_target(game_config_t *c, s8 d)
+{
+    const u8 *tab = 0; u8 n = 0;
+    if (c->mode == GM_STRAIGHT) { tab = t141; n = 5; }
+    else if (c->mode == GM_ONEPOCKET) { tab = t1p; n = 3; }
+    else if (c->mode == GM_THREEBALL) { tab = t3b; n = 5; }
+    if (tab) {
+        u8 i = 0; while (i < n && tab[i] != c->target) i++;
+        if (i >= n) i = 0;
+        c->target = tab[(i + n + d) % n];
+    } else if (c->mode == GM_KILLER) c->target = (u8)(1 + (c->target - 1 + 5 + d) % 5);
+    else if (c->mode == GM_PRACTICE) c->target = (u8)((c->target + 3 + d) % 3);
+}
+
+static void set_cpus(game_config_t *c, u8 cpus)       /* the last `cpus` seats are the computer */
+{
+    u8 seats = c->mode == GM_CUTTHROAT ? 3 : c->players;
+    if (cpus >= seats) cpus = seats - 1;
+    c->cpu_mask = 0;
+    for (u8 s = seats - cpus; s < seats; s++) c->cpu_mask |= (u8)(1u << s);
+}
+static u8 count_cpus(const game_config_t *c) { u8 n = 0; for (u8 s = 0; s < GM_MAX_PLAYERS; s++) n += (c->cpu_mask >> s) & 1; return n; }
+
+static void change_opt(game_config_t *c, u8 opt, s8 d)
+{
+    switch (opt) {
+    case O_BIH:   c->eng.ball_in_hand = !c->eng.ball_in_hand; break;
+    case O_SHOTS: c->eng.shots_after_foul = c->eng.shots_after_foul == 1 ? 2 : 1; break;
+    case O_BLACK: c->eng.black_on_break = c->eng.black_on_break == BLACK_BREAK_RESPOT ? BLACK_BREAK_RERACK : BLACK_BREAK_RESPOT; break;
+    case O_OPP: {                                     /* 2 PLAYERS, CPU EASY, CPU NORMAL, CPU PRO */
+        u8 v = (c->cpu_mask & 2) ? (u8)(c->cpu_level + 1) : 0;
+        v = (u8)((v + 4 + d) % 4);
+        c->cpu_mask = v ? 2 : 0;
+        if (v) c->cpu_level = (u8)(v - 1);
+        break; }
+    case O_PUSH:  c->push_out = !c->push_out; break;
+    case O_THREE: c->three_foul = !c->three_foul; break;
+    case O_TARGET: cycle_target(c, d); break;
+    case O_PLAYERS: {
+        u8 lo = c->mode == GM_THREEBALL ? 1 : 2, cpus = count_cpus(c);
+        c->players = (u8)(lo + (c->players - lo + (GM_MAX_PLAYERS - lo + 1) + d) % (GM_MAX_PLAYERS - lo + 1));
+        set_cpus(c, cpus);
+        break; }
+    case O_CPUS: {
+        u8 seats = c->mode == GM_CUTTHROAT ? 3 : c->players;
+        set_cpus(c, (u8)((count_cpus(c) + seats + d) % seats));
+        break; }
+    case O_LEVEL: c->cpu_level = (u8)((c->cpu_level + 3 + d) % 3); break;
+    }
+}
+
+static void opt_text(const game_config_t *c, u8 opt, const char **label, char *val)
+{
+    static const char *const tlabel[GM_COUNT] = { "", "", "", "", "", "", "POINTS TO WIN", "BALLS TO WIN", "", "LIVES", "STROKE LIMIT", "RACK" };
+    val[0] = 0;
+    switch (opt) {
+    case O_BIH:   *label = "BALL IN HAND";     mini_snprintf(val, 12, "%s", c->eng.ball_in_hand ? "ON" : "OFF"); break;
+    case O_SHOTS: *label = "SHOTS AFTER FOUL"; mini_snprintf(val, 12, "%d", c->eng.shots_after_foul); break;
+    case O_BLACK: *label = "BLACK ON BREAK";   mini_snprintf(val, 12, "%s", c->eng.black_on_break == BLACK_BREAK_RESPOT ? "RESPOT" : "RE-RACK"); break;
+    case O_OPP:   *label = "OPPONENT";
+        if (c->cpu_mask & 2) mini_snprintf(val, 12, "CPU %s", level_name[c->cpu_level]); else mini_snprintf(val, 12, "2 PLAYERS");
+        break;
+    case O_PUSH:  *label = "PUSH-OUT";         mini_snprintf(val, 12, "%s", c->push_out ? "ON" : "OFF"); break;
+    case O_THREE: *label = "THREE FOULS";      mini_snprintf(val, 12, "%s", !c->three_foul ? "OFF" : c->mode == GM_STRAIGHT ? "-15" : "LOSE"); break;
+    case O_TARGET: *label = tlabel[c->mode];
+        if (c->mode == GM_PRACTICE) mini_snprintf(val, 12, "%s", c->target == 1 ? "9-BALL" : c->target == 2 ? "3 BALLS" : "15 BALLS");
+        else mini_snprintf(val, 12, "%d", c->target);
+        break;
+    case O_PLAYERS: *label = "PLAYERS";        mini_snprintf(val, 12, "%d", c->players); break;
+    case O_CPUS:  *label = "CPU PLAYERS";      mini_snprintf(val, 12, "%d", count_cpus(c)); break;
+    default:      *label = "CPU LEVEL";        mini_snprintf(val, 12, "%s", level_name[c->cpu_level]); break;
+    }
+}
+
+static void centre_text(u16 row, const char *s, bool hi)
+{
+    char l[40];
+    u16 n = 0; while (s[n]) n++;
+    u16 pad = n < 38 ? (38 - n) / 2 : 0, i = 0;
+    for (; i < pad; i++) l[i] = ' ';
+    for (u16 k = 0; k < n && i < 38; k++) l[i++] = s[k];
+    l[i] = 0;
+    put_text(row, l, hi);
+}
+static void put_centre(u16 row, const char *s) { centre_text(row, s, FALSE); }
+static void put_centre_hi(u16 row, const char *s) { centre_text(row, s, TRUE); }
+
+static void clear_rows(u16 a, u16 b) { for (u16 r = a; r <= b; r++) put_line(r, ""); }
+
+static void name_of(const save_t *sv, u8 p, char *out)    /* trimmed profile name */
+{
+    u8 n = NAME_LEN;
+    while (n && sv->prof[p].name[n - 1] == ' ') n--;
+    for (u8 i = 0; i < n; i++) out[i] = sv->prof[p].name[i];
+    out[n] = 0;
+}
+
+static void draw_menu(const save_t *sv)
+{
+    char l[48], v[16];
+    const u8 mode = sv->mode;
+    const game_config_t *c = &sv->cfg[mode];
+    mini_snprintf(l, sizeof l, setup_row == 0 ? "< %s >" : "%s", game_mode_name(mode));
+    put_centre(8, l);
+    u8 n = n_opts(mode);
+    for (u8 r = 0; r < 4; r++) {
+        if (r < n) {
+            const char *label;
+            opt_text(c, mode_opts[mode][r], &label, v);
+            mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", setup_row == r + 1 ? '>' : ' ', label, v);
+            put_line(9 + r, l);
+        } else put_line(9 + r, "");
+    }
+    put_line(14, "           PRESS A TO START");
+    put_centre(17, mode_desc[mode]);
+    put_line(25, "UP/DOWN SELECT  LEFT/RIGHT CHANGE");
+    put_line(27, "     B STATS     C OPTIONS");
+}
+
+/* ---- player select: a save (or guest) for every seat; CPU seats take CPU saves ---- */
+static u8 game_seat_count(const save_t *sv)
+{
+    game_t tmp; tmp.cfg = sv->cfg[sv->mode];
+    return (u8)game_seats(&tmp);
+}
+static bool seat_is_cpu(const save_t *sv, u8 s) { return (sv->cfg[sv->mode].cpu_mask >> s) & 1; }
+static bool save_fits(const save_t *sv, u8 p, u8 seat)      /* a person's save in a person's seat, a CPU's in a CPU's */
+{
+    return p < NUM_PROFILES && sv->prof[p].used && (sv->prof[p].kind == PK_CPU) == seat_is_cpu(sv, seat);
+}
+static u8 human_seats(const save_t *sv, u8 *seat)
+{
+    const game_config_t *c = &sv->cfg[sv->mode];
+    game_t tmp; tmp.cfg = *c;
+    u8 n = 0, seats = (u8)game_seats(&tmp);
+    for (u8 s = 0; s < seats; s++) if (!((c->cpu_mask >> s) & 1)) seat[n++] = s;
+    return n;
+}
+
+static bool profile_taken(const save_t *sv, u8 p, u8 except_seat)
+{
+    for (u8 s = 0; s < GM_MAX_PLAYERS; s++) if (s != except_seat && sv->seat_profile[s] == p) return TRUE;
+    return FALSE;
+}
+
+static void cycle_profile(save_t *sv, u8 seat, s8 d)
+{
+    s16 p = sv->seat_profile[seat] == 0xFF ? -1 : sv->seat_profile[seat];
+    for (u8 k = 0; k < NUM_PROFILES + 1; k++) {
+        p += d;
+        if (p >= NUM_PROFILES) p = -1;
+        if (p < -1) p = NUM_PROFILES - 1;
+        if (p == -1) break;
+        if (save_fits(sv, (u8)p, seat) && !profile_taken(sv, (u8)p, seat)) break;
+    }
+    sv->seat_profile[seat] = p < 0 ? 0xFF : (u8)p;
+}
+
+static void draw_players(const save_t *sv)
+{
+    char l[48], nm[NAME_LEN + 1];
+    const game_config_t *c = &sv->cfg[sv->mode];
+    u8 seats = game_seat_count(sv);
+    put_centre(8, "WHO IS PLAYING?");
+    for (u8 r = 0; r < 4; r++) {
+        if (r < seats) {
+            const bool cpu = seat_is_cpu(sv, r);
+            const u8 p = sv->seat_profile[r];
+            char lab[12], v[20]; mini_snprintf(lab, sizeof lab, "PLAYER %d", r + 1);
+            if (save_fits(sv, p, r)) {
+                name_of(sv, p, nm);
+                if (cpu) mini_snprintf(v, sizeof v, "%s %s", nm, level_name[sv->prof[p].cpu_level]); else mini_snprintf(v, sizeof v, "%s", nm);
+            } else if (cpu) mini_snprintf(v, sizeof v, "CPU %s", level_name[c->cpu_level]);
+            else mini_snprintf(v, sizeof v, "GUEST");
+            mini_snprintf(l, sizeof l, "    %c%-12s : %-16s", r == prow ? '>' : ' ', lab, v);
+            put_line(9 + r, l);
+        } else put_line(9 + r, "");
+    }
+    put_line(14, "           PRESS A TO START");
+    put_centre(17, seat_is_cpu(sv, prow) ? "LEFT/RIGHT: A CPU SAVE OR PLAIN CPU" : "LEFT/RIGHT: A SAVE OR GUEST");
+    put_line(25, "UP/DOWN SELECT  LEFT/RIGHT CHANGE");
+    put_line(27, "            B BACK");
+}
+
+/* ---- statistics ---- */
+/* Every row sits inside the tall panel: text from column 4 to 35 (32 characters). Two label/value pairs
+ * a row, labels 10 wide, values right-aligned in 5: "GAMES        12  WON           5". */
+static void fmt_pct(char *b, int n, u32 a, u32 t) { mini_snprintf(b, n, "%d%%", t ? (int)((a * 100u + t / 2) / t) : 0); }
+static void fmt_num(char *b, int n, u32 v) { mini_snprintf(b, n, "%u", (unsigned)(v > 99999 ? 99999 : v)); }
+
+static void stat_pair(char *out, const char *l1, const char *v1, const char *l2, const char *v2)
+{
+    mini_snprintf(out, 40, "   %-10s%5s %-10s%5s", l1, v1, l2 ? l2 : "", v2 ? v2 : "");
+}
+
+static void stat_nums(char *out, const char *l1, u32 n1, const char *l2, u32 n2)
+{
+    char a[8], b[8];
+    fmt_num(a, sizeof a, n1); fmt_num(b, sizeof b, n2);
+    stat_pair(out, l1, a, l2, b);
+}
+
+#define STAT_ROWS (TALL_LAST_TEXT - 9 + 1)        /* 11 rows, 9-19 */
+
+static bool stats_dirty = TRUE;       /* the stats text only changes with the slot, page or a profile edit */
+
+static void draw_stats(const save_t *sv)
+{
+    static u8 last_key;
+    const u8 key = (u8)(stats_slot | (stats_page << 4));
+    if (!stats_dirty && key == last_key) return;      /* formatting it all costs more than a frame */
+    stats_dirty = FALSE; last_key = key;
+    char l[48], a[12], b[12], nm[NAME_LEN + 1];
+    const profile_t *p = &sv->prof[stats_slot];
+    if (p->used) {
+        name_of(sv, stats_slot, nm);
+        char k[20]; k[0] = 0;
+        if (p->kind == PK_CPU) mini_snprintf(k, sizeof k, " - CPU %s", level_name[p->cpu_level]);
+        mini_snprintf(l, sizeof l, "< %d %s%s%s >", stats_slot + 1, nm, k, sv->master == stats_slot ? " - MASTER" : "");
+    } else mini_snprintf(l, sizeof l, "< %d EMPTY SAVE >", stats_slot + 1);
+    put_centre(8, l);
+    static const char *const page_name[4] = { "OVERALL", "FOULS AND CPU", "GAMES 1/2", "GAMES 2/2" };
+    if (p->used) mini_snprintf(l, sizeof l, "PAGE %d/4: %s", stats_page + 1, page_name[stats_page]);
+    else l[0] = 0;
+    put_centre(21, l);
+    char row[STAT_ROWS][40];
+    for (u8 i = 0; i < STAT_ROWS; i++) row[i][0] = 0;
+    if (!p->used) {
+        mini_snprintf(row[3], 40, "        NO SAVE IN THIS SLOT");
+        mini_snprintf(row[5], 40, "       PRESS A TO CREATE ONE");
+        if (sv->master >= NUM_PROFILES) mini_snprintf(row[7], 40, "  THE FIRST SAVE MADE IS THE MASTER");
+    } else if (stats_page == 0) {
+        u32 games = 0, won = 0, lost = 0;
+        for (u8 m = 0; m < GM_COUNT; m++) { games += p->mode[m].played; won += p->mode[m].won; lost += p->mode[m].lost; }
+        stat_nums(row[0], "GAMES", games, "WON", won);
+        fmt_num(a, sizeof a, lost); fmt_pct(b, sizeof b, won, games);
+        stat_pair(row[1], "LOST", a, "WIN RATE", b);
+        stat_nums(row[2], "STREAK", p->streak, "BEST STRK", p->best_streak);
+        stat_nums(row[3], "SHOTS", p->shots, "POTTED", p->pots);
+        fmt_pct(a, sizeof a, p->pot_shots, p->shots); fmt_num(b, sizeof b, p->best_run);
+        stat_pair(row[4], "POT RATE", a, "BEST RUN", b);
+        stat_nums(row[5], "BREAKS", p->breaks, "BREAK POTS", p->break_pots);
+        stat_nums(row[6], "BREAK+RUN", p->break_runs, "WON ON BRK", p->break_dishes);
+        u32 in10 = (u32)p->longest_pot * 780u / 4096u;   /* 1/16 px -> 1/10 inch (256 px = 78 in) */
+        mini_snprintf(a, sizeof a, "%d.%d", (int)(in10 / 10), (int)(in10 % 10));
+        u32 h10 = p->time_s / 360; if (h10 > 9999) h10 = 9999;   /* tenths of an hour */
+        mini_snprintf(b, sizeof b, "%d.%d", (int)(h10 / 10), (int)(h10 % 10));
+        stat_pair(row[7], "LONGEST IN", a, "HOURS", b);
+        fmt_num(a, sizeof a, p->safeties); fmt_pct(b, sizeof b, p->safety_wins, p->safeties);
+        stat_pair(row[8], "SAFE/MISS", a, "OPP FAILED", b);
+        stat_nums(row[9], "PUSH-OUTS", p->pushouts, "V PEOPLE", p->games_vs_humans);
+        fmt_num(a, sizeof a, p->abandoned);
+        stat_pair(row[10], "ABANDONED", a, 0, 0);
+    } else if (stats_page == 1) {
+        mini_snprintf(row[0], 40, "   FOULS");
+        stat_nums(row[1], "SCRATCH", p->fouls[SF_SCRATCH], "NO HIT", p->fouls[SF_NO_CONTACT]);
+        stat_nums(row[2], "WRONG BALL", p->fouls[SF_WRONG_FIRST], "NO CUSHION", p->fouls[SF_NO_RAIL]);
+        stat_nums(row[3], "BAD BREAK", p->fouls[SF_BAD_BREAK], "3 IN A ROW", p->fouls[SF_THREE]);
+        mini_snprintf(row[5], 40, "   %-11s%6s%6s%8s", "V CPU", "WON", "LOST", "WIN");
+        for (u8 lv = 0; lv < 3; lv++) {
+            fmt_pct(a, sizeof a, p->cpu_won[lv], (u32)p->cpu_won[lv] + p->cpu_lost[lv]);
+            mini_snprintf(row[6 + lv], 40, "   %-11s%6u%6u%8s", level_name[lv], p->cpu_won[lv], p->cpu_lost[lv], a);
+        }
+    } else {
+        mini_snprintf(row[0], 40, "   %-11s%5s%5s%5s%5s", "GAME", "PLAY", "WON", "LOST", "BEST");
+        for (u8 k = 0; k < 6; k++) {
+            u8 m = (u8)((stats_page - 2) * 6 + k);
+            static const char *const shortn[GM_COUNT] = { "ENGLISH 8", "US 8-BALL", "9-BALL", "10-BALL", "7-BALL", "ROTATION",
+                                                         "STRAIGHT", "ONE POCKET", "CUT-THROAT", "KILLER", "3-BALL", "PRACTICE" };
+            const mode_stat_t *ms = &p->mode[m];
+            mini_snprintf(row[1 + k], 40, "   %-11s%5u%5u%5u%5u", shortn[m], ms->played, ms->won, ms->lost, ms->best);
+        }
+        mini_snprintf(row[8], 40, "   BEST: TOP SCORE ROT/14.1/1P");
+        mini_snprintf(row[9], 40, "   FEWEST STROKES 3-BALL/SHOTS");
+        mini_snprintf(row[10], 40, "   PRACTICE, ELSE BEST RUN");
+    }
+    for (u8 i = 0; i < STAT_ROWS; i++) put_line(9 + i, row[i]);
+    put_line(25, p->used ? "  L/R SAVE  U/D PAGE  A EDIT  B BACK" : "  L/R SAVE   A CREATE   B BACK");
+    put_line(27, "");
+}
+
+/* ---- name entry ---- */
+static const char grid[4][14] = { "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "0123456789 <.", "" };
+#define GRID_END_ROW 3
+
+static void draw_name(void)
+{
+    char l[48];
+    put_centre(8, name_cpu ? "NAME YOUR CPU PLAYER" : "ENTER YOUR NAME");
+    char shown[NAME_LEN * 2 + 1];
+    for (u8 i = 0; i < NAME_LEN; i++) { shown[i * 2] = i < name_len ? name_buf[i] : (i == name_len && (anim_tick & 16) ? ' ' : '-'); shown[i * 2 + 1] = ' '; }
+    shown[NAME_LEN * 2] = 0;
+    put_centre(10, shown);
+    for (u8 y = 0; y < 3; y++) {
+        u16 i = 0;
+        for (u8 x = 0; x < 13; x++) {
+            bool sel = (grid_y == y && grid_x == x);
+            char ch = grid[y][x];
+            l[i++] = sel ? '>' : ' ';
+            l[i++] = ch == ' ' ? '_' : ch;
+        }
+        l[i] = 0;
+        char full[48]; mini_snprintf(full, sizeof full, "      %s", l);
+        put_line(13 + y * 2, full);
+    }
+    put_line(19, grid_y == GRID_END_ROW ? "                >END" : "                 END");
+    put_centre(21, "_ SPACE   < DELETE   . END");
+    put_line(25, "    A TYPE   B DELETE   START DONE");
+    put_line(27, "");
+}
+
+/* ---- options (C on the title): MUSIC for now ---- */
+static u8 opt_row, mus_row, lib_row, lib_top, gen_row, gen_top, cur_genre;
+static const char *const OPT_ITEM[] = { "MUSIC", "MEMORY", "LINK PLAY", "LINK TEST" };
+static const char *const OPT_DESC[] = { "VOLUME, PLAY MODE AND SONGS", "SAVES: DELETE ONE, OR WIPE THEM ALL",
+                                        "PLAY ON TWO CONSOLES: LINK CABLE, PORT 2",
+                                        "CHECK THE LINK CABLE (PORT 2)" };
+#define OPT_N 4
+#define LIST_ROWS 11                                  /* the tall panel's text rows, 9-19 */
+
+static void draw_options(void)
+{
+    char l[48];
+    put_centre(8, "OPTIONS");
+    for (u8 r = 0; r < 4; r++) {
+        if (r < OPT_N) { mini_snprintf(l, sizeof l, "    %c%s", opt_row == r ? '>' : ' ', OPT_ITEM[r]); put_line(9 + r, l); }
+        else put_line(9 + r, "");
+    }
+    put_line(14, "           PRESS A TO OPEN");
+    put_centre(17, OPT_DESC[opt_row]);
+    put_line(25, "UP/DOWN SELECT  A OPEN");
+    put_line(27, "            B BACK");
+}
+
+static const char *const VOL_NAME[3] = { "OFF", "LOW", "HIGH" };
+
+static u8 songs_on(u8 g, u8 *total)                  /* g = 0xFF: the whole library */
+{
+    static u8 ids[MUS_LIB_MAX];
+    if (g == 0xFF) {                                   /* every genre (the title music is in none of them) */
+        u8 on = 0, n = 0, t;
+        for (u8 k = 0; k < lib_genres(); k++) { on += songs_on(k, &t); n += t; }
+        if (total) *total = n;
+        return on;
+    }
+    u8 n = lib_in_genre(g, ids), on = 0;
+    for (u8 i = 0; i < n; i++) on += lib_on(ids[i]);
+    if (total) *total = n;
+    return on;
+}
+
+static void draw_music(const save_t *sv)
+{
+    char l[48], v[16];
+    const music_cfg_t *m = &sv->mus;
+    put_centre(8, "MUSIC");
+    for (u8 r = 0; r < 5; r++) {
+        const char *label;
+        switch (r) {
+        case 0: label = "VOLUME";        mini_snprintf(v, sizeof v, "%s", VOL_NAME[m->volume]); break;
+        case 1: label = "SOUND EFFECTS"; mini_snprintf(v, sizeof v, "%s", VOL_NAME[m->sfx]); break;
+        case 2: label = "PLAY MODE";     mini_snprintf(v, sizeof v, "%s", m->shuffle ? "RANDOM" : "SEQUENTIAL"); break;
+        case 3: label = "PLAY TIMER";    mini_snprintf(v, sizeof v, "%d MINUTE%s", m->timer, m->timer == 1 ? "" : "S"); break;
+        default: { u8 t, on = songs_on(0xFF, &t); label = "LIBRARY"; mini_snprintf(v, sizeof v, "%d/%d ON", on, t); break; }
+        }
+        mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", mus_row == r ? '>' : ' ', label, v);
+        put_line(9 + r, l);
+    }
+    put_line(14, "");
+    put_centre(15, "NOW PLAYING");
+    const u8 now = music_now();
+    put_centre(16, m->volume == MV_OFF ? "MUSIC OFF" : now != 0xFF ? lib_name(now) : songs_on(0xFF, 0) ? "" : "NO SONGS SWITCHED ON");
+    for (u8 r = 17; r <= 19; r++) put_line(r, "");
+    put_centre(21, "OPTIONS > MUSIC");
+    put_line(25, mus_row == 4 ? "UP/DOWN SELECT  A OPEN LIBRARY" : "UP/DOWN SELECT  LEFT/RIGHT CHANGE");
+    put_line(27, "            B BACK");
+}
+
+static void keep_visible(u8 row, u8 *top, u8 n)
+{
+    if (row < *top) *top = row;
+    if (row >= *top + LIST_ROWS) *top = (u8)(row - LIST_ROWS + 1);
+    if (n <= LIST_ROWS) *top = 0;
+}
+
+static void draw_library(void)
+{
+    char l[48], v[16];
+    const u8 n = lib_genres();
+    keep_visible(lib_row, &lib_top, n);
+    put_centre(8, "LIBRARY");
+    for (u8 r = 0; r < LIST_ROWS; r++) {
+        const u8 g = (u8)(lib_top + r);
+        if (g < n) {
+            u8 t, on = songs_on(g, &t);
+            mini_snprintf(v, sizeof v, "%d/%d ON", on, t);
+            mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", lib_row == g ? '>' : ' ', lib_genre_name(g), v);
+            put_line(9 + r, l);
+        } else put_line(9 + r, "");
+    }
+    u8 t, on = songs_on(0xFF, &t);
+    mini_snprintf(l, sizeof l, "%d OF %d SONGS ON", on, t);
+    put_centre(21, l);
+    put_line(25, "UP/DOWN SELECT  A OPEN GENRE");
+    put_line(27, "            B BACK");
+}
+
+static void draw_genre(void)
+{
+    char l[48];
+    u8 ids[MUS_LIB_MAX];
+    const u8 n = lib_in_genre(cur_genre, ids), now = music_now();
+    keep_visible(gen_row, &gen_top, n);
+    put_centre(8, lib_genre_name(cur_genre));
+    for (u8 r = 0; r < LIST_ROWS; r++) {
+        const u8 k = (u8)(gen_top + r);
+        if (k < n) {
+            mini_snprintf(l, sizeof l, "   %c%c%-18s : %s", gen_row == k ? '>' : ' ', ids[k] == now ? '*' : ' ',
+                          lib_name(ids[k]), lib_on(ids[k]) ? "ON" : "OFF");
+            put_line(9 + r, l);
+        } else put_line(9 + r, "");
+    }
+    put_centre(21, now != 0xFF && lib_genre_of(now) == cur_genre ? "* NOW PLAYING" : "");
+    put_line(25, " A OR LEFT/RIGHT: ON/OFF  C PLAY");
+    put_line(27, "            B BACK");
+}
+
+static void go(tscreen_t s);
+
+/* ---- making a save: a person or a CPU (and its level), then the name, then the passcode ---- */
+static u8 new_row, new_kind, new_level, edit_slot, edit_row, sure_row, sure_act, del_row;
+static u8 pass_mode, pass_n, pass_buf[PASS_MAX], pass_first[PASS_MAX], pass_first_n;
+static const char *pass_msg; static u16 pass_msg_t;
+enum { PM_EDIT, PM_SET, PM_AGAIN, PM_MASTER };        /* own code to edit; choose a code; repeat it; the master's */
+enum { SA_ERASE, SA_DELETE, SA_WIPE };
+static const char PASS_SYM[8] = { ' ', 'U', 'D', 'L', 'R', 'A', 'B', 'C' };
+
+static void draw_new(void)
+{
+    char l[48];
+    put_centre(8, "NEW SAVE");
+    mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", new_row == 0 ? '>' : ' ', "PLAYER", new_kind == PK_CPU ? "CPU" : "PERSON");
+    put_line(9, l);
+    if (new_kind == PK_CPU) {
+        mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", new_row == 1 ? '>' : ' ', "CPU LEVEL", level_name[new_level]);
+        put_line(10, l);
+    } else put_line(10, "");
+    for (u8 r = 11; r <= 13; r++) put_line(r, "");
+    put_centre(15, new_kind == PK_CPU ? "A COMPUTER PLAYER WITH ITS OWN STATS" : "A PERSON WITH THEIR OWN STATS");
+    put_centre(16, new_kind == PK_CPU ? "IT CAN TAKE ANY CPU SEAT IN A GAME" : "");
+    for (u8 r = 17; r <= 19; r++) put_line(r, "");
+    put_centre(21, "NEXT: A NAME, THEN A PASSCODE");
+    put_line(25, "UP/DOWN SELECT  LEFT/RIGHT CHANGE");
+    put_line(27, "        A NEXT     B BACK");
+}
+
+static void pass_start(u8 mode)
+{
+    pass_mode = mode; pass_n = 0; pass_msg = 0;
+    go(TS_PASS);
+}
+
+static void draw_pass(const save_t *sv)
+{
+    char l[48], nm[NAME_LEN + 1];
+    static const char *const title[4] = { "ENTER YOUR PASSCODE", "CHOOSE A PASSCODE", "ENTER IT AGAIN", "MASTER PASSCODE" };
+    put_centre(8, title[pass_mode]);
+    const u8 who = pass_mode == PM_MASTER ? sv->master : pass_mode == PM_EDIT ? edit_slot : 0xFF;
+    if (who < NUM_PROFILES) { name_of(sv, who, nm); put_centre(9, nm); } else put_line(9, "");
+    const bool show = pass_mode == PM_SET || pass_mode == PM_AGAIN;   /* your own new code is shown; a check is not */
+    u16 i = 0;
+    for (u8 k = 0; k < PASS_MAX; k++) {
+        l[i++] = k < pass_n ? (show ? PASS_SYM[pass_buf[k]] : '*') : '-';
+        l[i++] = ' ';
+    }
+    l[i] = 0;
+    put_centre(12, l);
+    put_line(13, "");
+    if (pass_msg && pass_msg_t) { put_centre(15, pass_msg); pass_msg_t--; } else put_line(15, "");
+    put_centre(17, show ? "4 TO 6 PRESSES OF U D L R A B C" : "");
+    put_centre(18, show ? "MAKE IT ONE YOU WILL REMEMBER" : "");
+    put_line(19, "");
+    put_centre(21, pass_mode == PM_MASTER ? "ONLY THE MASTER CAN DO THIS" : "");
+    put_line(25, "  PRESS U D L R A B C FOR THE CODE");
+    put_line(27, pass_n ? "     START DONE (CLEARS IF SHORT)" : "        START WITH NO CODE: BACK");
+}
+
+static void draw_edit(const save_t *sv)
+{
+    char l[48], nm[NAME_LEN + 1];
+    const profile_t *p = &sv->prof[edit_slot];
+    name_of(sv, edit_slot, nm);
+    mini_snprintf(l, sizeof l, "EDIT %s", nm);
+    put_centre(8, l);
+    const bool cpu = p->kind == PK_CPU;
+    const char *rows[4] = { "RENAME", "CHANGE PASSCODE", cpu ? "CPU LEVEL" : 0, "ERASE THIS SAVE" };
+    u8 r = 0;
+    for (u8 k = 0; k < 4; k++) {
+        if (!rows[k]) continue;
+        if (k == 2) mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", edit_row == k ? '>' : ' ', rows[k], level_name[p->cpu_level]);
+        else mini_snprintf(l, sizeof l, "    %c%s", edit_row == k ? '>' : ' ', rows[k]);
+        put_line(9 + r++, l);
+    }
+    while (r < 4) put_line(9 + r++, "");
+    /* every row written once a frame (blanking a row and then writing it again made the text flicker) */
+    const bool master_note = edit_row == 3 && sv->master == edit_slot;
+    for (u8 y = 13; y <= 19; y++) if (!master_note || y < 15 || y > 17) put_line(y, "");
+    if (master_note) { put_centre_hi(15, "THIS IS THE MASTER SAVE"); put_centre_hi(16, "IT GOES ONLY WITH OPTIONS > MEMORY"); put_centre_hi(17, "> WIPE ALL SAVES"); }
+    put_centre(21, cpu ? "A CPU SAVE" : "");
+    put_line(25, edit_row == 2 ? "UP/DOWN SELECT  LEFT/RIGHT CHANGE" : "UP/DOWN SELECT  A CHOOSE");
+    put_line(27, "            B BACK");
+}
+
+/* ---- Options > LINK TEST: two consoles on a Zero Tolerance link cable in port 2 (src/link.c). One is
+ * HOST, the other JOIN; once connected they swap numbered test packets and check every one. ---- */
+static bool link_host = TRUE;
+static u32 lt_sent, lt_got, lt_wrong, lt_expect;
+static u16 lt_tick;
+static u32 lt_bytes0, lt_speed;                       /* bytes a second, over the last second */
+static bool lt_blocked;                               /* a pad (or other device) is in port 2: the link waits */
+static u8 lt_check;
+#define LT_LEN 24
+
+static u8 lt_pat(u32 n, u8 i) { return (u8)(n * 31 + i * 7 + (n >> 8)); }
+
+static void link_test_start(void)
+{
+    link_start(&md_link, link_host);
+    lt_sent = lt_got = lt_wrong = lt_expect = 0; lt_tick = 0; lt_bytes0 = 0; lt_speed = 0;
+}
+
+/* safety: the link only runs while nothing in port 2 answers the TH line (a pad drives its lines high,
+ * the link pulls them low). Checked on opening, every half second while blocked, and every second while
+ * not connected (a connected link means the cable is in the port) */
+static void link_test_open(void)
+{
+    link_md_open();
+    lt_check = 0;
+    lt_blocked = link_md_device();
+    if (!lt_blocked) link_test_start();
+}
+
+static void link_test_frame(void)
+{
+    link_t *l = &md_link;
+    if (lt_blocked) {
+        if (++lt_check >= 30) { lt_check = 0; if (!link_md_device()) { lt_blocked = FALSE; link_test_start(); } }
+        if (++lt_tick >= 60) lt_tick = 0;
+        return;
+    }
+    if (l->state != LK_RUN && ++lt_check >= 60) {
+        lt_check = 0;
+        if (link_md_device()) { link_stop(l); lt_blocked = TRUE; return; }
+    }
+    link_frame(l);
+    if (link_connected(l)) {
+        u8 b[LINK_MAX];
+        int n;
+        while ((n = link_recv(l, b)) >= 0) {
+            const u32 k = (u32)b[0] << 24 | (u32)b[1] << 16 | (u32)b[2] << 8 | b[3];
+            bool ok = n == LT_LEN;
+            for (u8 i = 4; ok && i < LT_LEN; i++) ok = b[i] == lt_pat(k, i);
+            if (!ok || (lt_got && k != lt_expect)) lt_wrong++;
+            lt_expect = k + 1; lt_got++;
+        }
+        if (link_can_send(l)) {
+            b[0] = (u8)(lt_sent >> 24); b[1] = (u8)(lt_sent >> 16); b[2] = (u8)(lt_sent >> 8); b[3] = (u8)lt_sent;
+            for (u8 i = 4; i < LT_LEN; i++) b[i] = lt_pat(lt_sent, i);
+            if (link_send(l, b, LT_LEN)) lt_sent++;
+        }
+    }
+    if (++lt_tick >= 60) { lt_tick = 0; lt_speed = l->bytes - lt_bytes0; lt_bytes0 = l->bytes; }
+}
+
+static void draw_link(void)
+{
+    char l[48];
+    const link_t *k = &md_link;
+    put_centre(8, "LINK TEST");
+    mini_snprintf(l, sizeof l, "    THIS CONSOLE         : < %s >", link_host ? "HOST" : "JOIN");
+    put_line(9, l);
+    put_line(10, "");
+    const u8 ln = link_md_lines();
+    mini_snprintf(l, sizeof l, "    LINES D0-D3 TH       : %d%d%d%d %d", ln & 1, (ln >> 1) & 1, (ln >> 2) & 1, (ln >> 3) & 1, (ln >> 4) & 1);
+    put_line(11, l);
+    const char *st = lt_blocked ? "UNPLUG THE PAD FROM PORT 2" : link_connected(k) ? "CONNECTED" : k->state == LK_RUN ? "STARTING" :
+                     k->state == LK_READY || k->state == LK_QUIET ? "FOUND, GETTING READY" : "WAITING FOR THE OTHER";
+    put_centre_hi(12, st);
+    mini_snprintf(l, sizeof l, "    SENT %-7u  RECEIVED %-7u", (unsigned)(lt_sent > 9999999 ? 9999999 : lt_sent), (unsigned)(lt_got > 9999999 ? 9999999 : lt_got));
+    put_line(13, l);
+    mini_snprintf(l, sizeof l, "    WRONG %-6u  BAD FRAMES %-5u", (unsigned)(lt_wrong > 999999 ? 999999 : lt_wrong), (unsigned)(k->frames_bad > 99999 ? 99999 : k->frames_bad));
+    put_line(14, l);
+    mini_snprintf(l, sizeof l, "    RECONNECTS %-4u SPEED %u B/S", (unsigned)(k->resyncs > 9999 ? 9999 : k->resyncs), (unsigned)(lt_speed > 99999 ? 99999 : lt_speed));
+    put_line(15, l);
+    put_line(16, "");
+    put_centre(17, "PLUG THE CABLE INTO PORT 2 ON BOTH");
+    put_centre(18, "SET ONE CONSOLE TO HOST, ONE TO JOIN");
+    put_centre(19, "NOTHING PLUGGED IN: THE LINES READ 1");
+    put_centre(21, "OPTIONS > LINK TEST");
+    put_line(25, "LEFT/RIGHT HOST OR JOIN");
+    put_line(27, "            B BACK");
+}
+
+/* ---- Options > LINK PLAY: the lobby for a game on two consoles (src/net.h). One console is HOST, the
+ * other JOIN. The host picks the mode (its own rules for it, as set on its menu) and how many seats each
+ * console has; each console picks the players for its own seats: a save (a person or a CPU save), a guest,
+ * or a CPU at a level. START: ready; when both are ready the game starts on both. ---- */
+static bool nl_host = TRUE;
+static bool nl_blocked;                               /* a pad (or other device) in port 2 */
+static u8 nl_check, nl_row;
+static u8 nl_mode = GM_NINE, nl_n = 2, nl_h = 1;
+static u8 nl_pick[GM_MAX_PLAYERS];                    /* our seats: 0 guest, 1..10 save slot+1, 11-13 CPU easy..pro */
+#define NL_CPU0 (NUM_PROFILES + 1)
+#define NL_OPTS (NUM_PROFILES + 4)
+
+static u8 nl_seat_max(u8 mode) { return mode == GM_KILLER || mode == GM_THREEBALL ? 4 : mode == GM_CUTTHROAT ? 3 : 2; }
+static u8 nl_seat_min(u8 mode) { return mode == GM_CUTTHROAT ? 3 : 2; }
+
+static bool nl_pick_ok(const save_t *sv, u8 k, u8 v)  /* an option for our k-th seat */
+{
+    if (v == 0 || v >= NL_CPU0) return TRUE;
+    if (!sv->prof[v - 1].used) return FALSE;
+    for (u8 o = 0; o < GM_MAX_PLAYERS; o++) if (o != k && o < net_my_count(&md_net) && nl_pick[o] == v) return FALSE;   /* one seat each */
+    return TRUE;
+}
+
+static void nl_pick_step(const save_t *sv, u8 k, s8 d)
+{
+    u8 v = nl_pick[k];
+    for (u8 i = 0; i < NL_OPTS; i++) { v = (u8)((v + NL_OPTS + d) % NL_OPTS); if (nl_pick_ok(sv, k, v)) break; }
+    nl_pick[k] = v;
+}
+
+static void nl_seat_of(const save_t *sv, u8 v, net_seat_t *o)
+{
+    for (u8 i = 0; i < NET_NAME; i++) o->name[i] = ' ';
+    o->save = 0xFF; o->cpu = 0; o->level = 0;
+    if (v >= NL_CPU0) { o->cpu = 1; o->level = (u8)(v - NL_CPU0); }
+    else if (v > 0 && sv->prof[v - 1].used) {
+        const profile_t *p = &sv->prof[v - 1];
+        for (u8 i = 0; i < NET_NAME; i++) o->name[i] = p->name[i];
+        o->save = (u8)(v - 1); o->cpu = p->kind == PK_CPU; o->level = p->cpu_level > 2 ? 2 : p->cpu_level;
+    }
+}
+
+static void lobby_open(const save_t *sv)
+{
+    link_md_net_open(nl_host);
+    nl_check = 0; nl_row = 0;
+    nl_blocked = link_md_device();
+    if (nl_blocked) link_stop(&md_link);
+    for (u8 k = 0; k < GM_MAX_PLAYERS; k++) nl_pick[k] = (u8)(NL_CPU0 + 1);   /* CPU, normal */
+    nl_pick[0] = 0;                                    /* the first seat: the first person's save, or a guest */
+    for (u8 p = 0; p < NUM_PROFILES; p++) if (sv->prof[p].used && sv->prof[p].kind == PK_PERSON) { nl_pick[0] = (u8)(p + 1); break; }
+}
+
+static void lobby_close(void) { net_close(&md_net); link_md_close(); }
+
+/* the lobby's frame; TRUE when the game starts */
+static bool lobby_input(u16 pressed, s8 d, save_t *sv)
+{
+    net_t *t = &md_net;
+    if (pressed & K_B) {
+        if (t->ready_me) { net_set_ready(t, FALSE); sfx_ui(UI_MOVE); }
+        else { lobby_close(); sfx_ui(UI_MOVE); opt_row = 2; go(TS_OPTIONS); return FALSE; }
+    }
+    /* safety, as on LINK TEST: never with a pad in port 2 */
+    if (nl_blocked) {
+        if (++nl_check >= 30) { nl_check = 0; if (!link_md_device()) { nl_blocked = FALSE; net_open(t, nl_host); } }
+        if (d) { nl_host = !nl_host; sfx_ui(UI_CHANGE); }
+        return FALSE;
+    }
+    if (!link_connected(&md_link) && ++nl_check >= 60) {
+        nl_check = 0;
+        if (link_md_device()) { link_stop(&md_link); nl_blocked = TRUE; return FALSE; }
+    }
+    net_frame(t);
+    if (!net_connected(t)) {                           /* waiting: HOST or JOIN can still be changed */
+        if (d && t->st != NS_LOBBY) { nl_host = !nl_host; sfx_ui(UI_CHANGE); net_open(t, nl_host); }
+        return FALSE;
+    }
+    const u8 mine = net_my_count(t), first = net_my_first(t);
+    const u8 rows = (u8)((t->host ? 2 : 0) + mine);
+    if (nl_row >= rows) nl_row = 0;
+    if (rows == 0) return FALSE;                       /* the joiner, before the host's setup has arrived */
+    if (!t->ready_me) {
+        if (pressed & K_UP)   { nl_row = (u8)((nl_row + rows - 1) % rows); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { nl_row = (u8)((nl_row + 1) % rows); sfx_ui(UI_MOVE); }
+        if (d) {
+            sfx_ui(UI_CHANGE);
+            if (t->host && nl_row == 0) {
+                do nl_mode = (u8)((nl_mode + GM_COUNT + d) % GM_COUNT); while (nl_mode == GM_PRACTICE);
+                if (nl_n < nl_seat_min(nl_mode)) nl_n = nl_seat_min(nl_mode);
+                if (nl_n > nl_seat_max(nl_mode)) nl_n = nl_seat_max(nl_mode);
+                if (nl_h >= nl_n) nl_h = (u8)(nl_n - 1);
+            } else if (t->host && nl_row == 1) {       /* every split of every seat count the mode allows */
+                u8 nmin = nl_seat_min(nl_mode), nmax = nl_seat_max(nl_mode);
+                if (d > 0) { if (++nl_h >= nl_n) { nl_n = nl_n >= nmax ? nmin : (u8)(nl_n + 1); nl_h = 1; } }
+                else if (--nl_h == 0) { nl_n = nl_n <= nmin ? nmax : (u8)(nl_n - 1); nl_h = (u8)(nl_n - 1); }
+            } else nl_pick_step(sv, (u8)(nl_row - (t->host ? 2 : 0)), d);
+        }
+        if (pressed & K_START) { net_set_ready(t, TRUE); sfx_ui(UI_SELECT); }
+    } else if (pressed & K_START) { net_set_ready(t, FALSE); sfx_ui(UI_MOVE); }
+    if (t->host) {
+        game_config_t cfg = sv->cfg[nl_mode];
+        cfg.mode = nl_mode; cfg.players = nl_n;
+        net_set_game(t, &cfg, nl_n, nl_h);
+    }
+    for (u8 k = 0; k < mine && k < GM_MAX_PLAYERS; k++) {
+        if (!nl_pick_ok(sv, k, nl_pick[k])) nl_pick_step(sv, k, 1);   /* a save that moved to another seat */
+        net_seat_t ns; nl_seat_of(sv, nl_pick[k], &ns);
+        net_set_seat(t, (u8)(first + k), &ns);
+    }
+    if (net_go(t)) { sfx_ui(UI_SELECT); return TRUE; }
+    return FALSE;
+}
+
+static void nl_seat_label(const net_seat_t *s, u8 seat, char *o, u8 n)
+{
+    static const char *const lv[3] = { "EASY", "NORMAL", "PRO" };
+    char nm[NET_NAME + 1];
+    u8 len = NET_NAME;
+    while (len && (s->name[len - 1] == ' ' || !s->name[len - 1])) len--;
+    for (u8 i = 0; i < len; i++) nm[i] = s->name[i];
+    nm[len] = 0;
+    if (len) mini_snprintf(o, n, s->cpu ? "%s (CPU)" : "%s", nm);
+    else if (s->cpu) mini_snprintf(o, n, "CPU %s", lv[s->level > 2 ? 2 : s->level]);
+    else mini_snprintf(o, n, "GUEST P%d", seat + 1);
+}
+
+static void draw_lobby(const save_t *sv)
+{
+    (void)sv;
+    const net_t *t = &md_net;
+    char l[48], lab[24];
+    const bool conn = net_connected(t);
+    put_centre(8, "LINK PLAY");
+    mini_snprintf(l, sizeof l, conn ? "    THIS CONSOLE         :   %s" : "    THIS CONSOLE         : < %s >", nl_host ? "HOST" : "JOIN");
+    put_line(9, l);
+    const char *st = nl_blocked ? "UNPLUG THE PAD FROM PORT 2" :
+                     t->build_bad ? "NOT THE SAME BUILD ON BOTH CONSOLES" :
+                     !conn ? "WAITING FOR THE OTHER CONSOLE" : "CONNECTED";
+    put_centre_hi(10, st);
+    put_line(11, "");
+    if (!conn) {
+        for (u8 r = 12; r <= 20; r++) if (r != 17 && r != 18) put_line(r, "");   /* each row once a frame */
+        put_centre(17, "CABLE IN PORT 2 ON BOTH CONSOLES");
+        put_centre(18, "ONE HOST (MODE AND RULES), ONE JOIN");
+        put_centre(21, "OPTIONS > LINK PLAY");
+        put_line(25, "LEFT/RIGHT HOST OR JOIN");
+        put_line(27, "            B BACK");
+        return;
+    }
+    const u8 base = t->host ? 2 : 0;
+    const bool edit = !t->ready_me;
+    const bool have = t->host || t->setup_seen;
+    mini_snprintf(l, sizeof l, "  %cMODE         %s%s%s", t->host && edit && nl_row == 0 ? '>' : ' ',
+                  t->host ? "< " : "  ", have ? game_mode_name(t->cfg.mode) : "...", t->host ? " >" : "");
+    put_line(12, l);
+    mini_snprintf(l, sizeof l, "  %cSEATS        %sHOST %d + JOIN %d%s", t->host && edit && nl_row == 1 ? '>' : ' ',
+                  t->host ? "< " : "  ", t->h, t->n - t->h, t->host ? " >" : "");
+    put_line(13, have ? l : "");
+    put_line(14, "");
+    for (u8 p = 0; p < GM_MAX_PLAYERS; p++) {
+        if (!have || p >= t->n) { put_line((u16)(15 + p), ""); continue; }
+        const bool local = net_seat_local(t, p);
+        nl_seat_label(&t->seat[p], p, lab, sizeof lab);
+        const bool sel = local && edit && nl_row == base + (p - net_my_first(t));
+        mini_snprintf(l, sizeof l, "  %c%d %s   %s%s%s", sel ? '>' : ' ', p + 1, p < t->h ? "HOST" : "JOIN",
+                      local && edit ? "< " : "  ", lab, local && edit ? " >" : "");
+        put_line((u16)(15 + p), l);
+    }
+    put_line(19, t->host ? "    RULES: AS SET ON THIS CONSOLE'S MENU" : "    RULES: AS SET ON THE HOST'S MENU");
+    put_centre_hi(20, t->ready_me ? (net_peer_ready(t) ? "STARTING..." : "READY - WAITING FOR THE OTHER") :
+                      net_peer_ready(t) ? "THE OTHER CONSOLE IS READY" : "PRESS START WHEN READY");
+    put_centre(21, "OPTIONS > LINK PLAY");
+    put_line(25, edit ? "UP/DOWN SELECT  LEFT/RIGHT CHANGE" : "");
+    put_line(27, t->ready_me ? "START/B NOT READY" : "START READY      B BACK");
+}
+
+static void draw_memory(const save_t *sv)
+{
+    char l[48], nm[NAME_LEN + 1];
+    put_centre(8, "MEMORY");
+    static const char *const rows[2] = { "DELETE A SAVE", "WIPE ALL SAVES" };
+    for (u8 r = 0; r < 2; r++) { mini_snprintf(l, sizeof l, "    %c%s", opt_row == r ? '>' : ' ', rows[r]); put_line(9 + r, l); }
+    /* every row written once a frame (blanking a row and then writing it again made the text flicker) */
+    put_line(11, ""); put_line(12, ""); put_line(15, ""); put_line(18, "");
+    mini_snprintf(l, sizeof l, "%d OF %d SAVES IN USE", save_count(sv), NUM_PROFILES);
+    put_centre_hi(13, l);
+    if (sv->master < NUM_PROFILES) { name_of(sv, sv->master, nm); mini_snprintf(l, sizeof l, "MASTER SAVE: %s", nm); put_centre_hi(14, l); }
+    else put_line(14, "");
+    put_centre_hi(16, opt_row == 0 ? "THE MASTER CAN DELETE ANY SAVE" : "EVERY SAVE AND ITS STATS");
+    put_centre_hi(17, opt_row == 0 ? "WITHOUT THAT PLAYER'S PASSCODE" : "MUSIC AND GAME RULES ARE KEPT");
+    put_centre_hi(19, "NEEDS THE MASTER PASSCODE");
+    put_centre(21, "OPTIONS > MEMORY");
+    put_line(25, "UP/DOWN SELECT  A CHOOSE");
+    put_line(27, "            B BACK");
+}
+
+static void draw_delete(const save_t *sv)
+{
+    char l[48], nm[NAME_LEN + 1];
+    put_centre(8, "DELETE A SAVE");
+    for (u8 r = 0; r < LIST_ROWS; r++) {
+        if (r < NUM_PROFILES) {
+            const profile_t *p = &sv->prof[r];
+            if (p->used) {
+                name_of(sv, r, nm);
+                mini_snprintf(l, sizeof l, "   %c%2d %-8s  %s", del_row == r ? '>' : ' ', r + 1, nm,
+                              r == sv->master ? "MASTER" : p->kind == PK_CPU ? "CPU" : "PLAYER");
+            } else mini_snprintf(l, sizeof l, "   %c%2d -", del_row == r ? '>' : ' ', r + 1);
+            put_line(9 + r, l);
+        } else put_line(9 + r, "");
+    }
+    put_centre_hi(21, sv->prof[del_row].used && del_row == sv->master ? "THE MASTER GOES ONLY WITH WIPE ALL" : "");
+    put_line(25, "UP/DOWN SELECT  A DELETE");
+    put_line(27, "            B BACK");
+}
+
+static void draw_sure(const save_t *sv)
+{
+    char l[48], nm[NAME_LEN + 1];
+    put_centre(8, "ARE YOU SURE?");
+    /* every row written once a frame (blanking a row and then writing it again made the text flicker) */
+    put_line(9, ""); put_line(10, ""); put_line(13, ""); put_line(15, ""); put_line(16, ""); put_line(18, ""); put_line(19, "");
+    if (sure_act == SA_WIPE) { mini_snprintf(l, sizeof l, "WIPE ALL %d SAVES", save_count(sv)); put_centre(11, l); put_centre(12, "AND ALL THEIR STATS?"); }
+    else {
+        name_of(sv, sure_act == SA_ERASE ? edit_slot : del_row, nm);
+        mini_snprintf(l, sizeof l, "%s %s", sure_act == SA_ERASE ? "ERASE" : "DELETE", nm);
+        put_centre(11, l); put_centre(12, "AND ALL ITS STATS?");
+    }
+    put_centre_hi(14, "THIS CANNOT BE UNDONE");
+    mini_snprintf(l, sizeof l, "%cNO       %cYES", sure_row == 0 ? '>' : ' ', sure_row == 1 ? '>' : ' ');
+    put_centre(17, l);
+    put_centre_hi(21, sure_act == SA_ERASE ? "" : "YES ASKS FOR THE MASTER PASSCODE");
+    put_line(25, "LEFT/RIGHT SELECT  A CHOOSE");
+    put_line(27, "            B BACK");
+}
+
+static void hide_ring(void)
+{
+    VDP_setSpriteFull(0, -32, -32, SPRITE_SIZE(1, 1), 0, 0);
+    VDP_updateSprites(1, DMA_QUEUE);
+    ring_on = FALSE;
+}
+
+static void go(tscreen_t s)
+{
+    screen = s;
+    clear_rows(8, 27);
+    stats_dirty = TRUE;
+    const bool tall = s != TS_MENU && s != TS_PLAYERS && s != TS_OPTIONS;
+    set_panel(tall);
+    if (tall) hide_ring(); else { ring_on = TRUE; hi_reset_palette(); }
+}
+
+static void name_done(save_t *sv)
+{
+    while (name_len && name_buf[name_len - 1] == ' ') name_len--;
+    if (!name_len) { go(name_new ? TS_NEW : TS_EDIT); return; }
+    name_buf[name_len] = 0;
+    sfx_ui(UI_SELECT);
+    if (name_new) { pass_start(PM_SET); return; }      /* a new save: its passcode next */
+    for (u8 i = 0; i < NAME_LEN; i++) sv->prof[name_slot].name[i] = i < name_len ? name_buf[i] : ' ';
+    save_write(sv);
+    go(TS_EDIT);
+}
+
+static void open_name(const save_t *sv, u8 slot, bool is_new, bool cpu)
+{
+    name_slot = slot; name_new = is_new; name_cpu = cpu; name_len = 0; grid_x = 0; grid_y = 0;
+    if (!is_new) { name_of(sv, slot, name_buf); while (name_buf[name_len]) name_len++; }
+    go(TS_NAME);
+}
+
+static u8 pass_key(u16 pressed)                       /* the first code button in this frame's presses, 0 none */
+{
+    if (pressed & K_UP) return PB_UP;
+    if (pressed & K_DOWN) return PB_DOWN;
+    if (pressed & K_LEFT) return PB_LEFT;
+    if (pressed & K_RIGHT) return PB_RIGHT;
+    if (pressed & K_A) return PB_A;
+    if (pressed & K_B) return PB_B;
+    if (pressed & K_C) return PB_C;
+    return 0;
+}
+
+static void pass_say(const char *m) { pass_msg = m; pass_msg_t = 120; pass_n = 0; }
+
+/* START on the passcode screen: what the code just typed does */
+static void pass_done(save_t *sv)
+{
+    if (!pass_n) {                                    /* nothing typed: back out */
+        sfx_ui(UI_MOVE);
+        if (pass_mode == PM_EDIT) go(TS_STATS);
+        else if (pass_mode == PM_MASTER) go(TS_SURE);
+        else if (pass_mode == PM_AGAIN) pass_start(PM_SET);
+        else go(name_new ? TS_NAME : TS_EDIT);
+        return;
+    }
+    switch (pass_mode) {
+    case PM_EDIT:
+        if (pass_match(&sv->prof[edit_slot], pass_buf, pass_n)) { edit_row = 0; sfx_ui(UI_SELECT); go(TS_EDIT); }
+        else { pass_say("WRONG PASSCODE"); sfx_ui(UI_CHANGE); }
+        break;
+    case PM_MASTER:
+        if (sv->master < NUM_PROFILES && pass_match(&sv->prof[sv->master], pass_buf, pass_n)) {
+            if (sure_act == SA_WIPE) saves_wipe(sv); else profile_erase(sv, del_row);
+            save_write(sv); sfx_ui(UI_SELECT); stats_slot = 0;
+            go(TS_MEMORY);
+        } else { pass_say("WRONG MASTER PASSCODE"); sfx_ui(UI_CHANGE); }
+        break;
+    case PM_SET:
+        if (pass_n < PASS_MIN) { pass_say("AT LEAST 4 PRESSES"); sfx_ui(UI_CHANGE); break; }
+        for (u8 i = 0; i < pass_n; i++) pass_first[i] = pass_buf[i];
+        pass_first_n = pass_n; sfx_ui(UI_SELECT);
+        pass_start(PM_AGAIN);
+        break;
+    default: {                                         /* PM_AGAIN: the same code twice, then it is kept */
+        bool same = pass_n == pass_first_n;
+        for (u8 i = 0; same && i < pass_n; i++) same = pass_buf[i] == pass_first[i];
+        if (!same) { pass_start(PM_SET); pass_say("THE CODES DID NOT MATCH"); sfx_ui(UI_CHANGE); break; }
+        if (name_new) profile_create(sv, name_slot, name_buf, new_kind, new_level, pass_buf, pass_n);
+        else { profile_t *p = &sv->prof[edit_slot]; p->pass_len = pass_n; for (u8 i = 0; i < pass_n; i++) p->pass[i] = pass_buf[i]; }
+        save_write(sv); sfx_ui(UI_SELECT);
+        if (name_new) { stats_slot = name_slot; stats_page = 0; go(TS_STATS); } else go(TS_EDIT);
+        break; }
+    }
+}
+
+static bool start_game(save_t *sv)
+{
+    save_write(sv);                                   /* remember the settings */
+    sfx_ui(UI_SELECT);
+    return TRUE;
+}
+
+/* the screens the idle demo may start from: the main menu and the options screens (not while a
+ * passcode, a name or an ARE YOU SURE? is being entered) */
+bool title_idle_screen(void)
+{
+    return screen == TS_MENU || screen == TS_OPTIONS || screen == TS_MUSIC || screen == TS_LIBRARY ||
+           screen == TS_GENRE || screen == TS_MEMORY;
+}
+
+bool title_frame(u16 pressed, save_t *sv)
+{
+    const s8 d = (pressed & K_LEFT) ? -1 : (pressed & K_RIGHT) ? 1 : 0;
+    game_config_t *c = &sv->cfg[sv->mode];
+    switch (screen) {
+    case TS_MENU: {
+        u8 rows = (u8)(n_opts(sv->mode) + 1);
+        if (setup_row >= rows) setup_row = 0;
+        if (pressed & K_UP)   { setup_row = (u8)((setup_row + rows - 1) % rows); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { setup_row = (u8)((setup_row + 1) % rows); sfx_ui(UI_MOVE); }
+        if (pressed & K_C)    { opt_row = 0; sfx_ui(UI_SELECT); go(TS_OPTIONS); break; }
+        if (d) {
+            sfx_ui(UI_CHANGE);
+            if (setup_row == 0) { sv->mode = (u8)((sv->mode + GM_COUNT + d) % GM_COUNT); }
+            else change_opt(c, mode_opts[sv->mode][setup_row - 1], d);
+        }
+        if (pressed & K_B) { sfx_ui(UI_SELECT); stats_slot = 0; stats_page = 0; go(TS_STATS); break; }
+        if (pressed & (K_A | K_START)) {
+            u8 seat[GM_MAX_PLAYERS], nh = human_seats(sv, seat);
+            /* drop stale choices: seats not played by a person in this game (CPU seats, seats beyond
+               the player count, left over from an earlier game) used to keep their profile, and the
+               player select then skipped those profiles as taken */
+            u8 human = 0;
+            for (u8 k = 0; k < nh; k++) human |= (u8)(1u << seat[k]);
+            const u8 seats = game_seat_count(sv);
+            for (u8 s = 0; s < GM_MAX_PLAYERS; s++)
+                if (s >= seats || (sv->seat_profile[s] != 0xFF && !save_fits(sv, sv->seat_profile[s], s)))
+                    sv->seat_profile[s] = 0xFF;
+            (void)human;
+            for (u8 s = 1; s < GM_MAX_PLAYERS; s++)       /* duplicates: the first seat keeps it */
+                for (u8 e = 0; e < s; e++)
+                    if (sv->seat_profile[s] != 0xFF && sv->seat_profile[e] == sv->seat_profile[s]) sv->seat_profile[s] = 0xFF;
+            bool can = FALSE;                             /* a save that could take one of these seats */
+            for (u8 s = 0; s < seats; s++) for (u8 p = 0; p < NUM_PROFILES; p++) if (save_fits(sv, p, s)) can = TRUE;
+            if (can) { prow = 0; sfx_ui(UI_SELECT); go(TS_PLAYERS); break; }
+            return start_game(sv);
+        }
+        break; }
+    case TS_PLAYERS: {
+        const u8 n = game_seat_count(sv);
+        if (prow >= n) prow = 0;
+        if (pressed & K_UP)   { prow = (u8)((prow + n - 1) % n); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { prow = (u8)((prow + 1) % n); sfx_ui(UI_MOVE); }
+        if (d) { cycle_profile(sv, prow, d); sfx_ui(UI_CHANGE); }
+        if (pressed & K_B) { sfx_ui(UI_MOVE); go(TS_MENU); break; }
+        if (pressed & (K_A | K_START)) { go(TS_MENU); return start_game(sv); }
+        break; }
+    case TS_STATS:
+        if (d) { stats_slot = (u8)((stats_slot + NUM_PROFILES + d) % NUM_PROFILES); sfx_ui(UI_CHANGE); }
+        if (sv->prof[stats_slot].used) {
+            if (pressed & K_UP)   { stats_page = (u8)((stats_page + 3) % 4); sfx_ui(UI_MOVE); }
+            if (pressed & K_DOWN) { stats_page = (u8)((stats_page + 1) % 4); sfx_ui(UI_MOVE); }
+        }
+        if (pressed & K_B) { sfx_ui(UI_MOVE); go(TS_MENU); break; }
+        if (pressed & (K_A | K_START)) {
+            edit_slot = stats_slot;
+            sfx_ui(UI_SELECT);
+            if (!sv->prof[stats_slot].used) { new_row = 0; new_kind = PK_PERSON; new_level = 1; go(TS_NEW); }
+            else pass_start(PM_EDIT);
+        }
+        break;
+    case TS_NEW:
+        if (pressed & (K_UP | K_DOWN)) { if (new_kind == PK_CPU) { new_row ^= 1; sfx_ui(UI_MOVE); } }
+        if (d) {
+            if (new_row == 0) { new_kind = new_kind == PK_CPU ? PK_PERSON : PK_CPU; new_row = 0; }
+            else new_level = (u8)((new_level + 3 + d) % 3);
+            sfx_ui(UI_CHANGE);
+        }
+        if (pressed & K_B) { sfx_ui(UI_MOVE); go(TS_STATS); break; }
+        if (pressed & (K_A | K_START)) { sfx_ui(UI_SELECT); open_name(sv, stats_slot, TRUE, new_kind == PK_CPU); }
+        break;
+    case TS_PASS: {
+        const u8 k = pass_key(pressed);
+        if (k && pass_n < PASS_MAX) { pass_buf[pass_n++] = k; pass_msg_t = 0; sfx_ui(UI_CHANGE); }
+        if (pressed & K_START) pass_done(sv);
+        break; }
+    case TS_EDIT: {
+        profile_t *p = &sv->prof[edit_slot];
+        const bool cpu = p->kind == PK_CPU;
+        if (pressed & K_UP)   { do edit_row = (u8)((edit_row + 3) % 4); while (edit_row == 2 && !cpu); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { do edit_row = (u8)((edit_row + 1) % 4); while (edit_row == 2 && !cpu); sfx_ui(UI_MOVE); }
+        if (d && edit_row == 2 && cpu) { p->cpu_level = (u8)((p->cpu_level + 3 + d) % 3); sfx_ui(UI_CHANGE); }
+        if (pressed & K_B) { save_write(sv); sfx_ui(UI_MOVE); go(TS_STATS); break; }
+        if (pressed & (K_A | K_START)) {
+            if (edit_row == 0) { sfx_ui(UI_SELECT); open_name(sv, edit_slot, FALSE, cpu); }
+            else if (edit_row == 1) { sfx_ui(UI_SELECT); name_new = FALSE; pass_start(PM_SET); }
+            else if (edit_row == 3 && sv->master != edit_slot) { sure_act = SA_ERASE; sure_row = 0; sfx_ui(UI_SELECT); go(TS_SURE); }
+        }
+        break; }
+    case TS_MEMORY:
+        if (pressed & (K_UP | K_DOWN)) { opt_row ^= 1; sfx_ui(UI_MOVE); }
+        if (pressed & K_B) { sfx_ui(UI_MOVE); opt_row = 1; go(TS_OPTIONS); break; }
+        if (pressed & (K_A | K_START)) {
+            if (!save_count(sv)) { sfx_ui(UI_CHANGE); break; }
+            sfx_ui(UI_SELECT);
+            if (opt_row == 0) { del_row = 0; go(TS_DELETE); }
+            else { sure_act = SA_WIPE; sure_row = 0; go(TS_SURE); }
+        }
+        break;
+    case TS_DELETE:
+        if (pressed & K_UP)   { del_row = (u8)((del_row + NUM_PROFILES - 1) % NUM_PROFILES); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { del_row = (u8)((del_row + 1) % NUM_PROFILES); sfx_ui(UI_MOVE); }
+        if (pressed & K_B) { sfx_ui(UI_MOVE); go(TS_MEMORY); break; }
+        if (pressed & (K_A | K_START)) {
+            if (!sv->prof[del_row].used || del_row == sv->master) { sfx_ui(UI_CHANGE); break; }
+            sure_act = SA_DELETE; sure_row = 0; sfx_ui(UI_SELECT); go(TS_SURE);
+        }
+        break;
+    case TS_SURE:
+        if (d) { sure_row ^= 1; sfx_ui(UI_MOVE); }
+        if ((pressed & K_B) || ((pressed & (K_A | K_START)) && sure_row == 0)) {
+            sfx_ui(UI_MOVE); go(sure_act == SA_ERASE ? TS_EDIT : sure_act == SA_DELETE ? TS_DELETE : TS_MEMORY); break;
+        }
+        if (pressed & (K_A | K_START)) {
+            sfx_ui(UI_SELECT);
+            if (sure_act == SA_ERASE) {                    /* your own save: your passcode was given to get here */
+                profile_erase(sv, edit_slot); save_write(sv); go(TS_STATS);
+            } else pass_start(PM_MASTER);
+        }
+        break;
+    case TS_OPTIONS:
+        if (pressed & K_UP)   { opt_row = (u8)((opt_row + OPT_N - 1) % OPT_N); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { opt_row = (u8)((opt_row + 1) % OPT_N); sfx_ui(UI_MOVE); }
+        if (pressed & K_B)    { sfx_ui(UI_MOVE); go(TS_MENU); break; }
+        if (pressed & (K_A | K_START)) {
+            sfx_ui(UI_SELECT);
+            if (opt_row == 0) { mus_row = 0; go(TS_MUSIC); }
+            else if (opt_row == 1) { opt_row = 0; go(TS_MEMORY); }
+            else if (opt_row == 2) { lobby_open(sv); go(TS_NET); }
+            else { link_test_open(); go(TS_LINK); }
+        }
+        break;
+    case TS_LINK:
+        if (d) { link_host = !link_host; sfx_ui(UI_CHANGE); if (!lt_blocked) link_test_start(); }
+        if (pressed & K_B) { link_md_close(); sfx_ui(UI_MOVE); opt_row = 3; go(TS_OPTIONS); break; }
+        link_test_frame();
+        break;
+    case TS_NET:
+        if (lobby_input(pressed, d, sv)) return start_game(sv);
+        break;
+    case TS_MUSIC: {
+        music_cfg_t *m = &sv->mus;
+        if (pressed & K_UP)   { mus_row = (u8)((mus_row + 4) % 5); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { mus_row = (u8)((mus_row + 1) % 5); sfx_ui(UI_MOVE); }
+        if (d) {
+            switch (mus_row) {
+            case 0: m->volume = (u8)((m->volume + 3 + d) % 3); music_apply(); break;
+            case 1: m->sfx = (u8)((m->sfx + 3 + d) % 3); break;      /* the click below is at the new level */
+            case 2: m->shuffle = !m->shuffle; break;
+            case 3: m->timer = (u8)(1 + (m->timer - 1 + 4 + d) % 4); break;
+            default: break;
+            }
+            if (mus_row < 4) sfx_ui(UI_CHANGE);
+        }
+        if (mus_row == 4 && (pressed & (K_A | K_START))) { lib_row = 0; lib_top = 0; sfx_ui(UI_SELECT); go(TS_LIBRARY); break; }
+        if (pressed & K_B) { save_write(sv); sfx_ui(UI_MOVE); go(TS_OPTIONS); break; }
+        break; }
+    case TS_LIBRARY: {
+        const u8 n = lib_genres();
+        if (pressed & K_UP)   { lib_row = (u8)((lib_row + n - 1) % n); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { lib_row = (u8)((lib_row + 1) % n); sfx_ui(UI_MOVE); }
+        if (pressed & K_B)    { sfx_ui(UI_MOVE); go(TS_MUSIC); break; }
+        if (pressed & (K_A | K_START)) { cur_genre = lib_row; gen_row = 0; gen_top = 0; sfx_ui(UI_SELECT); go(TS_GENRE); }
+        break; }
+    case TS_GENRE: {
+        u8 ids[MUS_LIB_MAX];
+        const u8 n = lib_in_genre(cur_genre, ids);
+        if (!n) { if (pressed & K_B) { sfx_ui(UI_MOVE); go(TS_LIBRARY); } break; }
+        if (pressed & K_UP)   { gen_row = (u8)((gen_row + n - 1) % n); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { gen_row = (u8)((gen_row + 1) % n); sfx_ui(UI_MOVE); }
+        if (d || (pressed & K_A)) { lib_toggle(ids[gen_row]); sfx_ui(UI_CHANGE); }
+        if (pressed & K_C) { music_play(ids[gen_row]); sfx_ui(UI_SELECT); }
+        if (pressed & K_B) { save_write(sv); sfx_ui(UI_MOVE); go(TS_LIBRARY); break; }
+        break; }
+    case TS_NAME:
+        if (pressed & K_UP)    { grid_y = (u8)((grid_y + 3) % 4); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN)  { grid_y = (u8)((grid_y + 1) % 4); sfx_ui(UI_MOVE); }
+        if (d && grid_y != GRID_END_ROW) { grid_x = (u8)((grid_x + 13 + d) % 13); sfx_ui(UI_MOVE); }
+        if (pressed & K_START) { name_done(sv); break; }
+        if (pressed & K_B) { if (name_len) { name_len--; sfx_ui(UI_CHANGE); } else { go(name_new ? TS_NEW : TS_EDIT); break; } }
+        if (pressed & K_A) {
+            char ch = grid_y == GRID_END_ROW ? '.' : grid[grid_y][grid_x];
+            if (ch == '.') { name_done(sv); break; }
+            if (ch == '<') { if (name_len) name_len--; }
+            else if (name_len < NAME_LEN) name_buf[name_len++] = ch;
+            sfx_ui(UI_CHANGE);
+        }
+        break;
+    }
+    anim_tick++;
+    animate_palettes();
+    hi_update(ring_on);
+    if (ring_on) ring_update();
+    if (logo_t < LOGO_INTRO) logo_show(logo_t++);
+    switch (screen) {
+    case TS_MENU: draw_menu(sv); break;
+    case TS_PLAYERS: draw_players(sv); break;
+    case TS_STATS: draw_stats(sv); break;
+    case TS_OPTIONS: draw_options(); break;
+    case TS_MUSIC: draw_music(sv); break;
+    case TS_LIBRARY: draw_library(); break;
+    case TS_GENRE: draw_genre(); break;
+    case TS_NEW: draw_new(); break;
+    case TS_PASS: draw_pass(sv); break;
+    case TS_EDIT: draw_edit(sv); break;
+    case TS_MEMORY: draw_memory(sv); break;
+    case TS_DELETE: draw_delete(sv); break;
+    case TS_SURE: draw_sure(sv); break;
+    case TS_LINK: draw_link(); break;
+    case TS_NET: draw_lobby(sv); break;
+    default: draw_name(); break;
+    }
+    return FALSE;
+}

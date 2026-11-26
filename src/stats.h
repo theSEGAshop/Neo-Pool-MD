@@ -1,0 +1,111 @@
+/* stats.h - player profiles, statistics and the battery-backed save (platform independent).
+ *
+ * The save is kept twice in SRAM (two banks). Each copy carries a magic word, a version, a sequence
+ * number and a Fletcher-16 checksum; a write always goes to the bank that does NOT hold the newest good
+ * copy and is read back to verify, so a power cut mid-write leaves the previous save intact.
+ * The only platform code is np_sram_read / np_sram_write (save_md.c on the Mega Drive, a RAM buffer in
+ * the host tests). */
+#ifndef STATS_H
+#define STATS_H
+
+#include "modes.h"
+
+#define NUM_PROFILES 10
+#define NAME_LEN     8
+#define SAVE_MAGIC   0x4E505356u      /* "NPSV" */
+#define SAVE_VERSION 3        /* 3: 10 saves, CPU saves, passcodes, the master save (older saves start fresh) */
+#define SETTINGS_REV 1   /* in the header's pad: older saves get the current mode defaults once (profiles kept) */
+#define SAVE_BANK_SIZE 0x1000         /* bytes per bank (SRAM offsets 0 and 0x1000) */
+#define PASS_MIN 4
+#define PASS_MAX 6                    /* passcode: 4-6 presses of UP DOWN LEFT RIGHT A B C */
+enum { PK_PERSON, PK_CPU };          /* what a save is: a person, or a computer player with its own level */
+enum { PB_UP = 1, PB_DOWN, PB_LEFT, PB_RIGHT, PB_A, PB_B, PB_C };   /* passcode symbols */
+
+enum { SF_SCRATCH, SF_NO_CONTACT, SF_WRONG_FIRST, SF_BAD_BREAK, SF_NO_RAIL, SF_THREE, SF_COUNT };
+
+typedef struct { uint16_t played, won, lost, best; } mode_stat_t;
+
+typedef struct {
+    char     name[NAME_LEN];          /* A-Z 0-9 space, padded with spaces */
+    uint8_t  used, kind;              /* kind: PK_PERSON or PK_CPU */
+    mode_stat_t mode[GM_COUNT];       /* best: highest score (rotation, 14.1, one pocket), fewest strokes
+                                         (3-ball), fewest shots to clear (practice), else best run */
+    uint32_t shots, pots, pot_shots;  /* pot_shots: shots that pocketed at least one ball for you */
+    uint32_t time_s;                  /* seconds at the table */
+    uint16_t fouls[SF_COUNT];
+    uint16_t streak, best_streak;
+    uint16_t breaks, break_pots, break_runs, break_dishes;   /* break-and-run; game won on the break */
+    uint16_t best_run;                /* most balls in one visit */
+    uint16_t longest_pot;             /* 1/16 px, from where the ball lay to the pocket */
+    uint16_t safeties, safety_wins;   /* legal shots that potted nothing; ...and the next player failed */
+    uint16_t cpu_won[3], cpu_lost[3]; /* against the computer, per level */
+    uint16_t pushouts, games_vs_humans;
+    uint16_t abandoned, pad_a;        /* games quit from the pause menu after the break: not played/won/lost */
+    uint8_t  cpu_level;               /* CPU saves: 0 easy, 1 normal, 2 pro */
+    uint8_t  pass_len, pass[PASS_MAX];   /* passcode (PB_ symbols): needed to edit or erase the save */
+} profile_t;
+
+/* Music settings (Options > Music). Songs are numbered by their place in the library (src/audio.c):
+ * new songs go on the end, so every saved on/off bit keeps meaning the same song. A set bit switches a
+ * song OFF, so songs added later start ON. */
+#define MUS_LIB_MAX 128
+enum { MV_OFF, MV_LOW, MV_HIGH };                 /* music and sound effect volume */
+typedef struct {
+    uint8_t  volume, sfx;             /* MV_OFF / MV_LOW / MV_HIGH */
+    uint8_t  shuffle;                 /* 0 sequential, 1 random */
+    uint8_t  timer;                   /* minutes each song plays: 1..4 */
+    uint8_t  off[MUS_LIB_MAX / 8];    /* bit per song: 1 = switched off */
+} music_cfg_t;
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version, seq, size, pad;
+    /* settings remembered between sessions */
+    uint8_t  mode, master, seat_profile[GM_MAX_PLAYERS], pad2[2];  /* master: slot of the first save made (0xFF none):
+                                         its passcode deletes other saves and wipes them all */
+    game_config_t cfg[GM_COUNT];
+    profile_t prof[NUM_PROFILES];
+    music_cfg_t mus;
+    uint16_t checksum, pad3;
+} save_t;
+
+void music_cfg_default(music_cfg_t *m);
+
+/* platform */
+void np_sram_read(uint16_t off, uint8_t *dst, uint16_t n);
+void np_sram_write(uint16_t off, const uint8_t *src, uint16_t n);
+
+void save_defaults(save_t *s);
+bool save_load(save_t *s);            /* false: no good copy (defaults loaded) */
+bool save_write(save_t *s);           /* bumps seq, writes the older bank, verifies */
+uint16_t save_checksum(const save_t *s);
+
+/* ---- statistics, fed by the front end ---- */
+typedef struct {
+    int8_t   profile[GM_MAX_PLAYERS]; /* save per seat (a person, or a CPU save in a CPU seat), -1 = none */
+    int8_t   breaker;
+    bool     others_shot;             /* someone other than the breaker has been to the table */
+    int8_t   safety_seat;             /* seat whose last shot was a safety/miss, waiting to see the reply */
+    bool     started;                 /* a shot has been played this game */
+    uint32_t frames;                  /* 60 Hz frames played this game */
+} stats_ctx_t;
+
+void stats_game_begin(stats_ctx_t *x, const game_t *g, const int8_t *seat_profile);
+void stats_shot(save_t *s, stats_ctx_t *x, const game_t *g);
+void stats_game_end(save_t *s, stats_ctx_t *x, const game_t *g);
+void stats_add_time(save_t *s, stats_ctx_t *x, const game_t *g);
+/* leaving a game unfinished (pause menu): time and shots stay, every profile at the table gets an
+ * abandoned game if the break had been played; played/won/lost, streaks and the CPU records are untouched */
+void stats_game_abandon(save_t *s, stats_ctx_t *x, const game_t *g);
+
+void profile_init(profile_t *p, const char *name);
+/* a new save in slot `slot`: the first save made becomes the master */
+void profile_create(save_t *s, uint8_t slot, const char *name, uint8_t kind, uint8_t cpu_level,
+                    const uint8_t *pass, uint8_t pass_len);
+void profile_erase(save_t *s, uint8_t slot);
+void saves_wipe(save_t *s);             /* every save and its stats; music and game rules stay */
+bool pass_match(const profile_t *p, const uint8_t *pass, uint8_t n);
+int  save_count(const save_t *s);
+int  profile_pot_pct(const profile_t *p);                          /* 0..100 */
+
+#endif
