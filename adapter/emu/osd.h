@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <math.h>
+#include <zlib.h>
 #include "types.h"
 
 #define MAX_INPUTS 8
