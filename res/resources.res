@@ -13,7 +13,8 @@ TILESET ts_fx      "fx.png"     NONE NONE
 PALETTE pal_fx     "fx.png"
 TILESET ts_hud     "hud.png"    NONE NONE
 PALETTE pal_hud    "hud.png"
-TILESET ts_cue     "cue.png"    NONE NONE   # the fine-aim cue stick (tools/gen_cue.py), PAL2 colours
+# the fine-aim cue stick (tools/gen_cue.py), PAL2 colours
+TILESET ts_cue     "cue.png"    NONE NONE
 
 # Music: original tracks written as VGM by tools/gen_music.py (YM2612 + PSG + one PCM drum stream).
 XGM2    mus_trance  "music/trance.vgm"
