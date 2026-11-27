@@ -330,14 +330,31 @@ static void cycle_target(game_config_t *c, s8 d)
     else if (c->mode == GM_PRACTICE) c->target = (u8)((c->target + 3 + d) % 3);
 }
 
+/* DEBUG MODE (until power off): on the main menu, after the 2nd ball of the ring has gone and before the
+ * 3rd goes, pad 1 presses UP, DOWN, LEFT, RIGHT (the same again turns it off). It shows LINK TEST under
+ * OPTIONS and lets the computer take the first seat (P1 here, each console's first seat on LINK PLAY);
+ * without it the first seat is always a person or a guest and CPUs only fill the other seats. */
+bool debug_mode;
+
 static void set_cpus(game_config_t *c, u8 cpus)       /* the last `cpus` seats are the computer */
 {
     u8 seats = c->mode == GM_CUTTHROAT ? 3 : c->players;
-    if (cpus >= seats) cpus = seats - 1;
+    if (cpus > seats) cpus = seats;
+    if (!debug_mode && cpus >= seats) cpus = seats - 1;   /* P1 stays a person */
     c->cpu_mask = 0;
     for (u8 s = seats - cpus; s < seats; s++) c->cpu_mask |= (u8)(1u << s);
 }
 static u8 count_cpus(const game_config_t *c) { u8 n = 0; for (u8 s = 0; s < GM_MAX_PLAYERS; s++) n += (c->cpu_mask >> s) & 1; return n; }
+
+/* out of debug mode: a CPU left in the first seat (set in debug, kept in the save) goes back to a person */
+static void p1_person(save_t *sv)
+{
+    if (debug_mode) return;
+    for (u8 m = 0; m < GM_COUNT; m++) {
+        game_config_t *c = &sv->cfg[m];
+        if (c->cpu_mask & 1) set_cpus(c, count_cpus(c));
+    }
+}
 
 static void change_opt(game_config_t *c, u8 opt, s8 d)
 {
@@ -345,11 +362,13 @@ static void change_opt(game_config_t *c, u8 opt, s8 d)
     case O_BIH:   c->eng.ball_in_hand = !c->eng.ball_in_hand; break;
     case O_SHOTS: c->eng.shots_after_foul = c->eng.shots_after_foul == 1 ? 2 : 1; break;
     case O_BLACK: c->eng.black_on_break = c->eng.black_on_break == BLACK_BREAK_RESPOT ? BLACK_BREAK_RERACK : BLACK_BREAK_RESPOT; break;
-    case O_OPP: {                                     /* 2 PLAYERS, CPU BEGINNER, CPU EASY, CPU NORMAL, CPU PRO */
-        u8 v = (c->cpu_mask & 2) ? (u8)(c->cpu_level + 1) : 0;
-        v = (u8)((v + CPU_LEVELS + 1 + d) % (CPU_LEVELS + 1));
-        c->cpu_mask = v ? 2 : 0;
-        if (v) c->cpu_level = (u8)(v - 1);
+    case O_OPP: {                                     /* 2 PLAYERS, CPU BEGINNER .. CPU PRO; debug: 2 CPU BEGINNER .. 2 CPU PRO */
+        const u8 nv = debug_mode ? 2 * CPU_LEVELS + 1 : CPU_LEVELS + 1;
+        u8 v = (c->cpu_mask & 1) ? (u8)(CPU_LEVELS + 1 + c->cpu_level) : (c->cpu_mask & 2) ? (u8)(c->cpu_level + 1) : 0;
+        if (v >= nv) v = 0;
+        v = (u8)((v + nv + d) % nv);
+        c->cpu_mask = v == 0 ? 0 : v <= CPU_LEVELS ? 2 : 3;
+        if (v) c->cpu_level = (u8)((v - 1) % CPU_LEVELS);
         break; }
     case O_PUSH:  c->push_out = !c->push_out; break;
     case O_THREE: c->three_foul = !c->three_foul; break;
@@ -361,7 +380,8 @@ static void change_opt(game_config_t *c, u8 opt, s8 d)
         break; }
     case O_CPUS: {
         u8 seats = c->mode == GM_CUTTHROAT ? 3 : c->players;
-        set_cpus(c, (u8)((count_cpus(c) + seats + d) % seats));
+        const u8 nv = debug_mode ? (u8)(seats + 1) : seats;    /* debug: every seat can be the computer */
+        set_cpus(c, (u8)((count_cpus(c) + nv + d) % nv));
         break; }
     case O_LEVEL: c->cpu_level = (u8)((c->cpu_level + CPU_LEVELS + d) % CPU_LEVELS); break;
     }
@@ -376,7 +396,8 @@ static void opt_text(const game_config_t *c, u8 opt, const char **label, char *v
     case O_SHOTS: *label = "SHOTS AFTER FOUL"; mini_snprintf(val, 12, "%d", c->eng.shots_after_foul); break;
     case O_BLACK: *label = "BLACK ON BREAK";   mini_snprintf(val, 12, "%s", c->eng.black_on_break == BLACK_BREAK_RESPOT ? "RESPOT" : "RE-RACK"); break;
     case O_OPP:   *label = "OPPONENT";
-        if (c->cpu_mask & 2) mini_snprintf(val, 16, "CPU %s", level_name[c->cpu_level]); else mini_snprintf(val, 16, "2 PLAYERS");
+        if (c->cpu_mask & 1) mini_snprintf(val, 16, "2 CPU %s", level_name[c->cpu_level]);
+        else if (c->cpu_mask & 2) mini_snprintf(val, 16, "CPU %s", level_name[c->cpu_level]); else mini_snprintf(val, 16, "2 PLAYERS");
         break;
     case O_PUSH:  *label = "PUSH-OUT";         mini_snprintf(val, 12, "%s", c->push_out ? "ON" : "OFF"); break;
     case O_THREE: *label = "THREE FOULS";      mini_snprintf(val, 12, "%s", !c->three_foul ? "OFF" : c->mode == GM_STRAIGHT ? "-15" : "LOSE"); break;
@@ -429,7 +450,7 @@ static void draw_menu(const save_t *sv)
             put_line(9 + r, l);
         } else put_line(9 + r, "");
     }
-    put_line(14, "           PRESS A TO START");
+    if (debug_mode) put_line(14, "        PRESS A TO START   DEBUG"); else put_line(14, "           PRESS A TO START");
     put_centre(17, mode_desc[mode]);
     /* STATS and OPTIONS: the last two rows of the menu (up/down reaches them like the others; B and C still
        jump straight there) */
@@ -717,18 +738,20 @@ static void draw_name(void)
 
 /* ---- options (C on the title): MUSIC for now ---- */
 static u8 opt_row, mus_row, lib_row, lib_top, gen_row, gen_top, cur_genre;
-static const char *const OPT_ITEM[] = { "MUSIC", "MEMORY", "LINK PLAY", "LINK TEST", "REWARDS" };
+static const char *const OPT_ITEM[] = { "MUSIC", "MEMORY", "LINK PLAY", "REWARDS", "LINK TEST" };
 static const char *const OPT_DESC[] = { "VOLUME, PLAY MODE AND SONGS", "SAVES: DELETE ONE, OR WIPE THEM ALL",
                                         "TWO CONSOLES: CABLE OR ADAPTER, PORT 2",
-                                        "CHECK THE LINK CABLE (PORT 2)",
-                                        "PRIZES FROM NEO-POOL-MD-LINK" };
-#define OPT_N 5
+                                        "PRIZES FROM NEO-POOL-MD-LINK",
+                                        "CHECK THE LINK CABLE (PORT 2)" };
+enum { OR_MUSIC, OR_MEMORY, OR_NET, OR_REWARDS, OR_LINK };
+#define OPT_N (debug_mode ? 5 : 4)                    /* LINK TEST: debug mode only */
 #define LIST_ROWS 11                                  /* the tall panel's text rows, 9-19 */
 
 static void draw_options(void)
 {
     char l[48];
     put_centre(8, "OPTIONS");
+    if (opt_row >= OPT_N) opt_row = 0;
     for (u8 r = 0; r < 5; r++) {
         if (r < OPT_N) { mini_snprintf(l, sizeof l, "    %c%s", opt_row == r ? '>' : ' ', OPT_ITEM[r]); put_line(9 + r, l); }
         else put_line(9 + r, "");
@@ -1119,7 +1142,9 @@ static u8 nl_seat_min(u8 mode) { return mode == GM_CUTTHROAT ? 3 : 2; }
 
 static bool nl_pick_ok(const save_t *sv, u8 k, u8 v)  /* an option for our k-th seat */
 {
-    if (v == 0 || v >= NL_CPU0) return TRUE;
+    if (v == 0) return TRUE;
+    if (k == 0 && !debug_mode && (v >= NL_CPU0 || sv->prof[v - 1].kind == PK_CPU)) return FALSE;   /* our first seat: a person */
+    if (v >= NL_CPU0) return TRUE;
     if (!sv->prof[v - 1].used) return FALSE;
     for (u8 o = 0; o < GM_MAX_PLAYERS; o++) if (o != k && o < net_my_count(&md_net) && nl_pick[o] == v) return FALSE;   /* one seat each */
     return TRUE;
@@ -1163,7 +1188,7 @@ static bool lobby_input(u16 pressed, s8 d, save_t *sv)
     net_t *t = &md_net;
     if (pressed & K_B) {
         if (t->ready_me) { net_set_ready(t, FALSE); sfx_ui(UI_MOVE); }
-        else { lobby_close(); sfx_ui(UI_MOVE); opt_row = 2; go(TS_OPTIONS); return FALSE; }
+        else { lobby_close(); sfx_ui(UI_MOVE); opt_row = OR_NET; go(TS_OPTIONS); return FALSE; }
     }
     /* safety, as on LINK TEST: never with a pad in port 2 */
     if (nl_blocked) {
@@ -1447,12 +1472,46 @@ bool title_idle_screen(void)
            screen == TS_GENRE || screen == TS_MEMORY;
 }
 
+/* the debug code (see debug_mode). UP starts it only while exactly 2 balls of the ring are gone (that
+ * press brings the ring back, as any press does). Every press still works as normal; anything other than
+ * the next press of the code, or 3 seconds without it, voids the code, and starting again needs the ring
+ * back at 2 balls gone. When the code completes, the menu goes back to how it was before its UP (the
+ * code's own moves undone) and its RIGHT does nothing else. */
+static u8 dbg_step, dbg_mode, dbg_row;
+static u16 dbg_wait;
+static game_config_t dbg_cfg;
+static u16 debug_code(u16 pressed, save_t *sv)
+{
+    static const u16 seq[4] = { K_UP, K_DOWN, K_LEFT, K_RIGHT };
+    if (screen != TS_MENU) { dbg_step = 0; return pressed; }
+    if (dbg_step && ++dbg_wait > 180) dbg_step = 0;
+    if (!pressed) return pressed;
+    if (dbg_step == 0) {
+        if (pressed == K_UP && ring_gone == 2) {
+            dbg_step = 1; dbg_wait = 0;
+            dbg_mode = sv->mode; dbg_cfg = sv->cfg[sv->mode]; dbg_row = setup_row;   /* the menu before the code */
+        }
+        return pressed;
+    }
+    if (pressed != seq[dbg_step]) { dbg_step = 0; return pressed; }   /* void: the press works as normal */
+    dbg_wait = 0;
+    if (++dbg_step < 4) return pressed;
+    dbg_step = 0;
+    sv->mode = dbg_mode; sv->cfg[dbg_mode] = dbg_cfg; setup_row = dbg_row;
+    debug_mode = !debug_mode;
+    p1_person(sv);
+    sfx_ui(UI_SELECT);
+    return 0;
+}
+
 bool title_frame(u16 pressed, save_t *sv)
 {
+    pressed = debug_code(pressed, sv);
     const s8 d = (pressed & K_LEFT) ? -1 : (pressed & K_RIGHT) ? 1 : 0;
     game_config_t *c = &sv->cfg[sv->mode];
     switch (screen) {
     case TS_MENU: {
+        p1_person(sv);                                /* a first-seat CPU kept in the save, out of debug */
         const u8 nopt = n_opts(sv->mode);
         const u8 row_stats = (u8)(nopt + 1), row_opts = (u8)(nopt + 2), rows = (u8)(nopt + 3);
         if (setup_row >= rows) setup_row = 0;
@@ -1473,6 +1532,7 @@ bool title_frame(u16 pressed, save_t *sv)
             break;
         }
         if (pressed & (K_A | K_START)) {
+            p1_person(sv);
             u8 seat[GM_MAX_PLAYERS], nh = human_seats(sv, seat);
             /* drop stale choices: seats not played by a person in this game (CPU seats, seats beyond
                the player count, left over from an earlier game) used to keep their profile, and the
@@ -1586,13 +1646,13 @@ bool title_frame(u16 pressed, save_t *sv)
             sfx_ui(UI_SELECT);
             if (opt_row == 0) { mus_row = 0; go(TS_MUSIC); }
             else if (opt_row == 1) { opt_row = 0; go(TS_MEMORY); }
-            else if (opt_row == 2) { lobby_open(sv); go(TS_NET); }
-            else if (opt_row == 3) { link_test_open(); go(TS_LINK); }
+            else if (opt_row == OR_NET) { lobby_open(sv); go(TS_NET); }
+            else if (opt_row == OR_LINK) { link_test_open(); go(TS_LINK); }
             else { rw_open(); go(TS_REWARDS); }
         }
         break;
     case TS_REWARDS:
-        if (pressed & K_B) { link_md_close(); sfx_ui(UI_MOVE); opt_row = 4; go(TS_OPTIONS); break; }
+        if (pressed & K_B) { link_md_close(); sfx_ui(UI_MOVE); opt_row = OR_REWARDS; go(TS_OPTIONS); break; }
         rw_frame(sv);
         break;
     case TS_ITEMS: {
@@ -1608,7 +1668,7 @@ bool title_frame(u16 pressed, save_t *sv)
         break; }
     case TS_LINK:
         if (d) { link_host = !link_host; sfx_ui(UI_CHANGE); if (!lt_blocked) link_test_start(); }
-        if (pressed & K_B) { link_md_close(); sfx_ui(UI_MOVE); opt_row = 3; go(TS_OPTIONS); break; }
+        if (pressed & K_B) { link_md_close(); sfx_ui(UI_MOVE); opt_row = OR_LINK; go(TS_OPTIONS); break; }
         link_test_frame();
         break;
     case TS_NET:

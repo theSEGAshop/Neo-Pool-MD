@@ -93,7 +93,7 @@ Link play C: OPTIONS > LINK PLAY: a game on two consoles joined by a Zero Tolera
           Statistics: each console records its own saves only. Quitting from the pause menu is an
           abandoned game for that console's saves; on the other console, and when the link is lost
           (no connection for 5 seconds), the game is not counted.
-Link test C: OPTIONS > LINK TEST: two consoles joined by a Zero Tolerance link cable in port 2 of both.
+Link test C: OPTIONS > LINK TEST (debug mode only, see below): two consoles joined by a Zero Tolerance link cable in port 2 of both.
           Left/Right: THIS CONSOLE HOST or JOIN (one of each). Shows the port's lines (all 1 with nothing
           plugged in), WAITING / FOUND / CONNECTED, test packets sent and received (each one checked:
           WRONG should stay 0), BAD FRAMES (caught by the checksum and sent again), RECONNECTS and the
@@ -604,3 +604,10 @@ CHANGES
   second after a hard break, Genesis Plus GX): 39, 36, 60 before -> 37, 32, 57, then 60 as before;
   the remaining cost is the XGM2 driver running (the same with the music off), elsewhere 60 fps.
 - Screens: only the title's bottom row changed (music choice); 03-19 pixel-identical.
+
+## Debug mode
+On the main menu, pad 1, after the 2nd ball of the ring has gone and before the 3rd goes: UP, DOWN, LEFT,
+RIGHT (again to turn it off; it never survives a power off). "DEBUG" shows on the menu. It shows
+OPTIONS > LINK TEST and lets the computer take the first seat (P1 locally, each console's first seat on
+LINK PLAY). Without it the first seat is always a person or a guest and CPUs only fill the other seats.
+src/title.c: debug_mode, debug_code(), p1_person(). Test: tests/title/debug_test.c.

@@ -33,6 +33,9 @@ bool title_frame(u16 pressed, save_t *sv);
  * runs - the hidden demo timer. */
 void title_idle(u16 idle, u16 total);
 
+/* DEBUG MODE (title.c): unlocked by a code on the main menu, off again at power off */
+extern bool debug_mode;
+
 /* TRUE on the screens the idle demo may start from (the main menu and the options screens) */
 bool title_idle_screen(void);
 

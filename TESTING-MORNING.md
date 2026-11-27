@@ -179,7 +179,7 @@ identically). Front end: `src/mini_md.inc` (included by main.c). Couldn't be bui
 milestones) plus the private theSEGAshop skin (an item file only you have: load it on the page with
 "Load an item file"; it goes to the master save). Items live in the save memory after the save banks
 (24 KB on a 32 KB cart; the game checks the size first and never touches the saves).
-- [ ] Options > REWARDS (5th item): "WAITING FOR THE LINK PAGE...". On the link page, step 3 "Send my
+- [ ] Options > REWARDS (4th item): "WAITING FOR THE LINK PAGE...". On the link page, step 3 "Send my
       rewards" (not while paired in step 2). Browser mode first (no hardware): the game in the page,
       Options > REWARDS, then the button. Saves listed with what they've earned; items arrive one by one.
 - [ ] A save > MY ITEMS: TABLE / CUE / CARPET, left/right through what that save owns (STANDARD = the
@@ -190,3 +190,19 @@ milestones) plus the private theSEGAshop skin (an item file only you have: load 
 - [ ] Erase a save: items only it owned disappear. Memory > WIPE ALL: every item goes.
 - PC tests: tests/items_test.c (store), node tests/web_gift_test.mjs (page <-> game code, and the page's
   channel against adapter/chan.c over a lossy server). Regenerate items: python3 tools/gen_items.py.
+
+## Debug mode - 27 Nov 2026 late
+Main menu, pad 1: leave the pads alone until the 2nd ball of the ring has gone (about 38 s), then before
+the 3rd goes (about 56 s) press UP, DOWN, LEFT, RIGHT (each within 3 s of the last). The same again
+turns it off; power off always does.
+- [ ] Too early (0 or 1 ball gone) or too late (3 gone): nothing. Wrong order: nothing.
+- [ ] No press is ever eaten: any other press (or 3 s gap) voids the code and works as normal; to try
+      again, leave the pads until the 2nd ball has gone again.
+- [ ] On: "DEBUG" beside PRESS A TO START; the menu is exactly as it was before the code's UP.
+- [ ] Options: LINK TEST only in debug, as the last row. Off: MUSIC, MEMORY, LINK PLAY, REWARDS.
+- [ ] Debug, 2-player modes: OPPONENT goes on past CPU PRO to 2 CPU BEGINNER..2 CPU PRO (P1 the computer).
+      Cut-throat / killer / 3-ball: CPU PLAYERS can reach every seat.
+- [ ] Debug off again: any 2 CPU / all-CPU setting goes back to P1 a person (also after a power cycle).
+- [ ] LINK PLAY, not debug: each console's first seat only offers a guest or a person's save (no CPU,
+      no CPU save); the other seats still can. Debug: the first seat can be a CPU too.
+- PC test: tests/title/debug_test.c (55 checks).
