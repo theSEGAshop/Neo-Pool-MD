@@ -294,6 +294,7 @@ static uint32_t hash_table(const table_t *t)
     return h;
 }
 
+static int pushes, curls;
 /* play one game CPU v CPU; returns shots taken, or -1 if it did not finish */
 static int play_game(game_t *g, table_t *t, uint32_t seed, int max_shots, int *fouls)
 {
@@ -306,13 +307,16 @@ static int play_game(game_t *g, table_t *t, uint32_t seed, int max_shots, int *f
             game_cpu_place(g, t, &x, &y);
             if (!game_place_cue(g, t, x, y)) { game_default_cue_pos(g, t, &x, &y); if (!game_place_cue(g, t, x, y)) return -2; }
         }
-        if (game_deciding(g)) game_decide(g, true);
+        if (game_deciding(g)) game_decide(g, game_cpu_play_on(g, t));
         if (game_choosing(g)) { game_choose(g, t, game_cpu_choice(g, t)); continue; }
         game_cpu_begin(g, &c, t, seed + (uint32_t)shots * 77u);
         while (!cpu_think(&c, &g->eng, t)) {}
         cpu_get_shot(&c, &s);
         if (game_needs_call(g)) game_set_call_pocket(g, cpu_target_pocket(&c));
-        if (!game_take_shot(g, t, s.dx, s.dy, s.power, s.side, s.top, cpu_target(&c), false)) return -3;
+        if (!game_take_shot(g, t, s.dx, s.dy, s.power, s.side, s.top, cpu_target(&c), s.push && game_push_available(g))) return -3;
+        if (s.elev) table_shot_curl(t, (fx)s.elev * (FX_ONE / 4));     /* as main.c's act_shot */
+        if (s.push) pushes++;
+        if (s.elev) curls++;
         while (!game_update(g, t)) {}
         if (g->last_foul) (*fouls)++;
         shots++;
@@ -320,13 +324,15 @@ static int play_game(game_t *g, table_t *t, uint32_t seed, int max_shots, int *f
     return shots;
 }
 
-static void test_sim(void)
+static void test_sim_level(int level, int games)
 {
-    printf("\nCPU v CPU, 20 games per mode (normal level):\n  %-20s %6s %8s %8s\n", "mode", "done", "shots", "fouls");
+    printf("\nCPU v CPU, %d games per mode (level %d):\n  %-20s %6s %8s %8s\n", games, level, "mode", "done", "shots", "fouls");
+    pushes = curls = 0;
     for (int mode = 0; mode < GM_COUNT; mode++) {
         int finished = 0, tot = 0, fouls = 0;
-        for (int k = 0; k < 20; k++) {
+        for (int k = 0; k < games; k++) {
             game_config_t c; game_config_default(&c, mode);
+            c.cpu_level = (uint8_t)level;
             if (mode == GM_STRAIGHT) c.target = 25;
             c.cpu_mask = 0xF;
             game_init(&G, &c);
@@ -337,10 +343,12 @@ static void test_sim(void)
             if (n > 0) { finished++; tot += n; }
             else CHECK(n == -1, "%s game %d: error %d", game_mode_name(mode), k, n);
         }
-        printf("  %-20s %3d/20 %8d %8d\n", game_mode_name(mode), finished, finished ? tot / finished : 0, fouls);
-        CHECK(finished == 20, "%s: every simulated game finishes", game_mode_name(mode));
+        printf("  %-20s %3d/%d %8d %8d\n", game_mode_name(mode), finished, games, finished ? tot / finished : 0, fouls);
+        CHECK(finished == games, "%s: every simulated game finishes (level %d)", game_mode_name(mode), level);
     }
+    if (level == CPU_PRO) printf("  pro: %d push-outs, %d curls\n", pushes, curls);
 }
+static void test_sim(void) { test_sim_level(CPU_NORMAL, 20); test_sim_level(CPU_PRO, 10); }
 
 /* English through game_t must be the original engine exactly */
 static void test_english_passthrough(void)
@@ -350,6 +358,7 @@ static void test_english_passthrough(void)
     static table_t ta, tb; match_t m; game_t g;
     int same = 1;
     for (int k = 0; k < 6 && same; k++) {
+        memset(&m, 0, sizeof m); memset(&g, 0, sizeof g);   /* memcmp below sees padding bytes too */
         match_init(&m, &rc); table_clear(&ta); match_new_frame(&m, &ta, k & 1);
         game_init(&g, &gc); table_clear(&tb); game_new_frame(&g, &tb, k & 1);
         for (int shot_no = 0; shot_no < 80 && m.phase != PHASE_FRAME_OVER; shot_no++) {
@@ -357,7 +366,7 @@ static void test_english_passthrough(void)
             if (m.phase == PHASE_PLACE_CUE) { fx x, y; cpu_place(&ta, &x, &y); match_place_cue(&m, &ta, x, y); }
             if (game_phase(&g) == PHASE_PLACE_CUE) { fx x, y; game_cpu_place(&g, &tb, &x, &y); game_place_cue(&g, &tb, x, y); }
             uint32_t seed = (uint32_t)(k * 131 + shot_no);
-            cpu_set_level(1);
+            cpu_set_level(CPU_NORMAL);            /* the default level, which game_cpu_begin sets for cb */
             cpu_begin(&ca, &m, &ta, seed); while (!cpu_think(&ca, &m, &ta)) {}
             game_cpu_begin(&g, &cb, &tb, seed); while (!cpu_think(&cb, &g.eng, &tb)) {}
             cpu_get_shot(&ca, &sa); cpu_get_shot(&cb, &sb);

@@ -15,7 +15,12 @@
  * seats each console has), each console's SEATS (its players and whether it is ready), and the host's
  * GO once both are ready. Statistics stay on each console: it records only its own saves.
  * A lost link (no connection for NET_LOST_FRAMES) or a QUIT from the other console ends the game;
- * neither counts (main.c). */
+ * neither counts (main.c).
+ *
+ * Watching: while a player lines up a shot, their console sends what they are doing (net_send_aim: the
+ * aim, power, spin, cue ball in hand...) now and then, so the other console can show it. These are
+ * only pictures: the latest replaces any not yet sent, they go only when nothing else is waiting for the
+ * link, and they never touch the game (the shot itself still arrives as an action). */
 #ifndef NET_H
 #define NET_H
 
@@ -24,14 +29,15 @@
 
 #define NET_LOST_FRAMES 300          /* frames without a connection: the game is over */
 #define NET_NAME 8
+#define NET_AIM_MAX 12               /* bytes of a watching message (the front end's own format) */
 
 typedef struct {
     char    name[NET_NAME];          /* a save's name, or blank: P1.. / CPU.. (main.c set_names) */
-    uint8_t cpu, level;              /* a computer player, and its level 0-2 */
+    uint8_t cpu, level;              /* a computer player, and its level 0-3 (CPU_LEVELS) */
     uint8_t save;                    /* this console's save in the seat, 0xFF none (never sent) */
 } net_seat_t;
 
-enum { NA_PLACE = 1, NA_SHOT, NA_DECIDE, NA_CHOOSE, NA_NEXT };
+enum { NA_PLACE = 1, NA_SHOT, NA_DECIDE, NA_CHOOSE, NA_NEXT, NA_MINI };   /* NA_MINI: the mini games (src/mini_md.inc) */
 typedef struct {
     uint8_t kind;
     int8_t  called, call_pocket;     /* NA_SHOT: the called ball, the called pocket (-1: none) */
@@ -73,6 +79,10 @@ typedef struct {
     uint8_t *stage; uint16_t state_size;   /* the front end's buffer for a packed game+table */
     uint16_t stage_got;
 
+    /* watching (net_send_aim / net_aim) */
+    uint8_t  aim_out[NET_AIM_MAX], aim_out_n; bool aim_out_has;
+    uint8_t  aim_in[NET_AIM_MAX], aim_in_n; bool aim_in_new;
+
     /* messages waiting for the link (one goes at a time) */
     uint8_t  q[24][LINK_MAX];
     uint8_t  qlen[24], qh, qn;
@@ -102,6 +112,12 @@ void net_act(net_t *t, const net_act_t *a);   /* a local action, just applied: s
 bool net_remote(net_t *t, net_act_t *a);   /* the other console's next action, to apply now */
 void net_settle(net_t *t, uint32_t hash);  /* the last action has settled: this is the state's checksum */
 void net_send_pause(net_t *t, bool paused);
+
+/* watching: the player at the table's current aim, as the front end packs it (at most NET_AIM_MAX
+ * bytes; sent when the link is otherwise idle, replacing any not yet sent), and the other console's
+ * latest for the action now being played (returns its length once per new message, else 0) */
+void net_send_aim(net_t *t, const uint8_t *p, uint8_t n);
+uint8_t net_aim(net_t *t, uint8_t *p);
 void net_send_quit(net_t *t);
 
 /* a resync: the host, when net_need_state, packs its game+table into t->stage and calls net_send_state;

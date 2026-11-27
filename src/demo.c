@@ -26,12 +26,12 @@ void demo_pick(const save_t *sv, uint32_t *rng, int last_mode, demo_game_t *out)
     game_t tmp; tmp.cfg = *c;
     const int seats = game_seats(&tmp);
     c->cpu_mask = (uint8_t)((1u << seats) - 1);           /* the computer in every seat */
-    c->cpu_level = (uint8_t)demo_rand(rng, 3);
+    c->cpu_level = (uint8_t)demo_rand(rng, CPU_LEVELS);
 
     /* the CPU saves, shuffled */
     uint8_t cpus[NUM_PROFILES], nc = 0;
     for (uint8_t p = 0; p < NUM_PROFILES; p++)
-        if (sv->prof[p].used && sv->prof[p].kind == PK_CPU) cpus[nc++] = p;
+        if (sv->prof[p].used && sv->prof[p].kind == PK_CPU && !sv->prof[p].no_demo) cpus[nc++] = p;   /* not ones kept out */
     for (int i = nc - 1; i > 0; i--) {
         const uint8_t j = (uint8_t)demo_rand(rng, (uint32_t)i + 1), t = cpus[i];
         cpus[i] = cpus[j]; cpus[j] = t;
@@ -48,7 +48,7 @@ void demo_pick(const save_t *sv, uint32_t *rng, int last_mode, demo_game_t *out)
         const uint8_t s = order[k];
         if (k < nc) {
             out->seat[s] = cpus[k];
-            out->level[s] = (int8_t)(sv->prof[cpus[k]].cpu_level > 2 ? 2 : sv->prof[cpus[k]].cpu_level);
-        } else out->level[s] = (int8_t)demo_rand(rng, 3);   /* made-up CPU */
+            out->level[s] = (int8_t)(sv->prof[cpus[k]].cpu_level >= CPU_LEVELS ? CPU_LEVELS - 1 : sv->prof[cpus[k]].cpu_level);
+        } else out->level[s] = (int8_t)demo_rand(rng, CPU_LEVELS);   /* made-up CPU */
     }
 }

@@ -1,8 +1,8 @@
 /* net.c - a game between two consoles over the link: lobby and lockstep (see net.h). */
 #include "net.h"
 
-enum { T_HELLO = 1, T_SETUP, T_SEATS, T_GO, T_ACT, T_CHECK, T_PAUSE, T_QUIT, T_STATE };
-#define PROTO 1
+enum { T_HELLO = 1, T_SETUP, T_SEATS, T_GO, T_ACT, T_CHECK, T_PAUSE, T_QUIT, T_STATE, T_AIM };
+#define PROTO 2
 #define CHUNK (LINK_MAX - 6)
 
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
@@ -29,6 +29,11 @@ static void pump(net_t *t)
 {
     if (t->qn && link_can_send(t->l) && link_send(t->l, t->q[t->qh], t->qlen[t->qh])) {
         t->qh = (uint8_t)((t->qh + 1) % 24); t->qn--;
+    } else if (!t->qn && t->aim_out_has && t->st == NS_PLAY && link_can_send(t->l)) {
+        uint8_t m[3 + NET_AIM_MAX];                    /* watching: only when nothing else waits */
+        m[0] = T_AIM; put16(&m[1], t->ev);
+        copy(&m[3], t->aim_out, t->aim_out_n);
+        if (link_send(t->l, m, (uint8_t)(3 + t->aim_out_n))) t->aim_out_has = false;
     }
 }
 
@@ -206,6 +211,7 @@ bool net_can_act(const net_t *t)
 void net_act(net_t *t, const net_act_t *a)
 {
     t->ev++; t->settled = false;
+    t->aim_out_has = false;                            /* the aim that led to it is old news */
     uint8_t m[LINK_MAX];
     m[0] = T_ACT; put16(&m[1], t->ev);
     m[3] = a->kind; m[4] = (uint8_t)a->called; m[5] = (uint8_t)a->call_pocket; m[6] = a->flag;
@@ -220,6 +226,7 @@ bool net_remote(net_t *t, net_act_t *a)
     if (t->pend_ev != (uint16_t)(t->ev + 1)) { t->pend_has = false; return false; }   /* not ours to apply: dropped */
     *a = t->pend; t->pend_has = false;
     t->ev++; t->settled = false;
+    t->aim_in_new = false;                             /* watching the shot just made is over */
     return true;
 }
 
@@ -231,6 +238,20 @@ void net_settle(net_t *t, uint32_t hash)
     m[0] = T_CHECK; put16(&m[1], t->ev); put32(&m[3], hash);
     enqueue(t, m, 7);
     compare(t);
+}
+
+void net_send_aim(net_t *t, const uint8_t *p, uint8_t n)
+{
+    if (t->st != NS_PLAY || n > NET_AIM_MAX) return;
+    copy(t->aim_out, p, n); t->aim_out_n = n; t->aim_out_has = true;
+}
+
+uint8_t net_aim(net_t *t, uint8_t *p)
+{
+    if (!t->aim_in_new) return 0;
+    t->aim_in_new = false;
+    copy(p, t->aim_in, t->aim_in_n);
+    return t->aim_in_n;
 }
 
 void net_send_pause(net_t *t, bool paused) { uint8_t m[2] = { T_PAUSE, paused }; enqueue(t, m, 2); }
@@ -314,6 +335,11 @@ static void got(net_t *t, const uint8_t *m, int n)
         }
         break;
     case T_PAUSE: if (n >= 2) t->peer_paused = m[1] != 0; break;
+    case T_AIM:                                        /* only for the action being played now */
+        if (t->st == NS_PLAY && n >= 3 && n - 3 <= NET_AIM_MAX && get16(&m[1]) == t->ev) {
+            copy(t->aim_in, &m[3], (uint16_t)(n - 3)); t->aim_in_n = (uint8_t)(n - 3); t->aim_in_new = true;
+        }
+        break;
     case T_QUIT: t->peer_quit = true; break;
     case T_STATE:
         if (!t->host && t->resync_wait && n >= 6) {

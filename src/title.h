@@ -14,6 +14,11 @@
 #define K_B     0x20
 #define K_C     0x40
 #define K_START 0x80
+/* 6-button pads only (X, Y, Z, MODE): main.c gives them their own jobs while aiming and pausing */
+#define K_X     0x100
+#define K_Y     0x200
+#define K_Z     0x400
+#define K_MODE  0x800
 
 /* Sets up the VDP for the title (shadow/highlight off, its own tiles, palettes and planes) and
  * restarts the ring and the logo zoom. The caller reloads the game graphics afterwards. */
@@ -23,6 +28,10 @@ void title_enter(void);
  * sv->cfg[sv->mode]; B opens the profiles/statistics screens (name entry included), and before a game
  * the player-select screen fills sv->seat_profile. Returns TRUE when the game should start. */
 bool title_frame(u16 pressed, save_t *sv);
+
+/* The idle countdown (frames untouched so far, frames before the demo): the ring of balls thins out as it
+ * runs - the hidden demo timer. */
+void title_idle(u16 idle, u16 total);
 
 /* TRUE on the screens the idle demo may start from (the main menu and the options screens) */
 bool title_idle_screen(void);

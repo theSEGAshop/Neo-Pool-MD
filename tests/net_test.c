@@ -51,6 +51,7 @@ typedef struct console {
     uint8_t stage[sizeof(gstate_t)];
     int wait;                         /* frames before the CPU acts */
     bool moving_shot;                 /* a shot of either console is being played out */
+    uint32_t aims_got, aims_stale;    /* watching messages from the other console; ones for another action */
     int games, games_target, shots;
     bool started, quit_after, quit_sent, ended;
     uint32_t mismatched_tables;       /* compared with the other console after each settle */
@@ -206,6 +207,10 @@ static void console_frame(console_t *c)
     }
     if (N->st != NS_PLAY || c->ended) return;
     if (N->lost || N->peer_quit) { c->ended = true; return; }
+    {   /* watching: the other console's aim, tagged with its action count when it was sent */
+        uint8_t w[NET_AIM_MAX];
+        if (net_aim(N, w) == 3) { c->aims_got++; if ((uint16_t)(w[1] << 8 | w[2]) != N->ev) c->aims_stale++; }
+    }
     if (net_need_state(N)) { memcpy(c->stage, &c->s, sizeof c->s); net_send_state(N); }
     if (net_state_ready(N)) { memcpy(&c->s, N->stage, sizeof c->s); net_state_taken(N, hash_of(c)); }
     if (c->moving_shot) {
@@ -224,6 +229,10 @@ static void console_frame(console_t *c)
     if (!mine || !net_can_act(N)) { c->wait = 0; return; }
     if (c->quit_after) { if (!c->quit_sent) { net_send_quit(N); c->quit_sent = true; } c->ended = true; return; }
     if (c->wait == 0) c->wait = 1 + (int)rnd(20);
+    {   /* lining up: tell the other console every frame (the net layer sends only the latest, when idle) */
+        const uint8_t w[3] = { 1, (uint8_t)(N->ev >> 8), (uint8_t)N->ev };
+        net_send_aim(N, w, 3);
+    }
     if (--c->wait > 0) return;
     if (decide(c, &a)) { const bool now = apply(c, &a); net_act(N, &a); if (now) settle(c); }
 }
@@ -325,14 +334,16 @@ static void game_case(const char *name, uint32_t seed, uint8_t mode, uint8_t n, 
     setup(seed, mode, n, h, games);
     run(400000);
     const console_t *a = &C[0], *b = &C[1];
-    printf("  %-28s %3d shots, %2d frames, actions %4u/%4u, winner %d/%d, desyncs %u/%u, frames %llu\n", name,
+    printf("  %-28s %3d shots, %2d frames, actions %4u/%4u, winner %d/%d, desyncs %u/%u, frames %llu, watched %u/%u\n", name,
            a->shots, a->games, a->N.ev, b->N.ev, game_winner(&a->s.g), game_winner(&b->s.g),
-           (unsigned)a->N.desyncs, (unsigned)b->N.desyncs, (unsigned long long)a->frames);
+           (unsigned)a->N.desyncs, (unsigned)b->N.desyncs, (unsigned long long)a->frames, a->aims_got, b->aims_got);
     CHECK(a->started && b->started, "%s: the game never started", name);
     CHECK(a->ended && b->ended && b->N.peer_quit, "%s: did not finish (host ended %d, joiner ended %d)", name, a->ended, b->ended);
     CHECK(a->N.ev == b->N.ev, "%s: the consoles stopped at different actions", name);
     CHECK(hash_of(a) == hash_of(b), "%s: the tables differ at the end", name);
     CHECK(C[1].mismatched_tables == 0 && a->N.desyncs == 0 && b->N.desyncs == 0, "%s: tables differed during the game", name);
+    CHECK(a->aims_got > 0 && b->aims_got > 0, "%s: no watching messages arrived (%u/%u)", name, a->aims_got, b->aims_got);
+    CHECK(a->aims_stale == 0 && b->aims_stale == 0, "%s: watching messages for another action got through (%u/%u)", name, a->aims_stale, b->aims_stale);
     CHECK(game_phase(&a->s.g) == PHASE_FRAME_OVER && game_winner(&a->s.g) == game_winner(&b->s.g), "%s: different winners", name);
     /* statistics: each console its own saves only */
     CHECK(games_played(&a->sv, 0) == (uint32_t)games && games_played(&b->sv, 1) == (uint32_t)games, "%s: people's saves have %u/%u games, want %d",

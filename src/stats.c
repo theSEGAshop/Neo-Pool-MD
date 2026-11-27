@@ -33,7 +33,7 @@ void profile_create(save_t *s, uint8_t slot, const char *name, uint8_t kind, uin
     profile_t *p = &s->prof[slot];
     profile_init(p, name);
     p->kind = kind == PK_CPU ? PK_CPU : PK_PERSON;
-    p->cpu_level = cpu_level > 2 ? 2 : cpu_level;
+    p->cpu_level = cpu_level >= CPU_LEVELS ? CPU_LEVELS - 1 : cpu_level;
     if (pass_len > PASS_MAX) pass_len = PASS_MAX;
     p->pass_len = pass_len;
     for (int i = 0; i < pass_len; i++) p->pass[i] = pass[i];
@@ -81,7 +81,7 @@ void save_defaults(save_t *s)
 void music_cfg_default(music_cfg_t *m)
 {
     memset(m, 0, sizeof *m);                       /* every song on */
-    m->volume = MV_HIGH; m->sfx = MV_HIGH; m->shuffle = 0; m->timer = 3;
+    m->volume = MV_HIGH; m->sfx = MV_HIGH; m->shuffle = 1; m->timer = 3;   /* random play by default */
 }
 
 static uint16_t fletcher16(const uint8_t *b, uint16_t n)
@@ -169,6 +169,7 @@ void stats_game_begin(stats_ctx_t *x, const game_t *g, const int8_t *seat_profil
     x->started = false;
     x->safety_seat = -1;
     x->frames = 0;
+    x->link = false;
 }
 
 void stats_shot(save_t *s, stats_ctx_t *x, const game_t *g)
@@ -233,6 +234,8 @@ void stats_game_end(save_t *s, stats_ctx_t *x, const game_t *g)
     const int w = game_winner(g), n = game_seats(g), mode = g->cfg.mode;
     bool any_human_other = false;
     stats_add_time(s, x, g);
+    int saves_here = 0;                                 /* seats with a save: 2 or more makes it a ranked game */
+    for (int seat = 0; seat < n; seat++) if (seat_prof(s, x, seat)) saves_here++;
     for (int seat = 0; seat < n; seat++) {
         profile_t *p = seat_prof(s, x, seat);
         if (!p) continue;
@@ -242,13 +245,15 @@ void stats_game_end(save_t *s, stats_ctx_t *x, const game_t *g)
         if (n == 1) won = true;                         /* solo: a finished rack counts as a win */
         if (won) { sat16(&ms->won, 1); sat16(&p->streak, 1); if (p->streak > p->best_streak) p->best_streak = p->streak; }
         else     { sat16(&ms->lost, 1); p->streak = 0; }
+        if (saves_here >= 2 && n > 1) { sat16(&p->rank_played, 1); if (won) sat16(&p->rank_won, 1); }
+        if (x->link) { sat16(&p->link_played, 1); if (won) sat16(&p->link_won, 1); else sat16(&p->link_lost, 1); }
         any_human_other = false;
         for (int o = 0; o < n; o++) if (o != seat && !game_seat_cpu(g, o)) any_human_other = true;
         if (any_human_other) sat16(&p->games_vs_humans, 1);
         int lv = -1;                                    /* the strongest computer at the table, besides this seat */
         for (int o = 0; o < n; o++) if (o != seat && game_seat_cpu(g, o) && game_seat_level(g, o) > lv) lv = game_seat_level(g, o);
         if (lv >= 0 && n > 1) {
-            if (lv > 2) lv = 2;
+            if (lv >= CPU_LEVELS) lv = CPU_LEVELS - 1;
             if (won) sat16(&p->cpu_won[lv], 1); else sat16(&p->cpu_lost[lv], 1);
         }
         if (won && seat == x->breaker && !x->others_shot && n > 1) sat16(&p->break_runs, 1);

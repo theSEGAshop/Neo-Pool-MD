@@ -41,7 +41,7 @@ typedef struct {
     uint8_t mode;
     uint8_t players;     /* seats in play (2 for the two-player games, 3 for cut-throat, 1 for practice) */
     uint8_t cpu_mask;    /* bit n: seat n is played by the computer */
-    uint8_t cpu_level;   /* 0 easy, 1 normal (the original CPU), 2 pro */
+    uint8_t cpu_level;   /* 0 beginner, 1 easy, 2 normal, 3 pro (CPU_LEVELS): see cpu_set_level */
     uint8_t push_out;    /* 9/10/7-ball: push-out after the break allowed */
     uint8_t three_foul;  /* 9/10/7-ball, 14.1, one pocket: three fouls in a row lose (14.1: -15) */
     uint8_t target;      /* 14.1: points; one pocket: balls; killer: lives; 3-ball: stroke cut-off;
@@ -153,6 +153,7 @@ int  game_own_pocket(const game_t *g, int seat);         /* one pocket: the seat
 /* computer player */
 void game_cpu_begin(const game_t *g, cpu_t *c, const table_t *t, uint32_t seed);
 void game_cpu_place(const game_t *g, const table_t *t, fx *x, fx *y);
+bool game_cpu_play_on(const game_t *g, const table_t *t);   /* after a push-out: the CPU's choice to play the table */
 
 /* text for the HUD (names[] = one label per seat) */
 void game_shot_message(const game_t *g, const char *const names[], char *buf, int n);

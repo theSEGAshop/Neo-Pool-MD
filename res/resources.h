@@ -138,6 +138,7 @@ extern const Image img_table;
 extern const TileSet ts_balls;
 extern const Palette pal_balls;
 extern const TileSet ts_balls_us;
+extern const TileSet ts_balls_roll;
 extern const Palette pal_balls_us;
 extern const TileSet ts_fx;
 extern const Palette pal_fx;

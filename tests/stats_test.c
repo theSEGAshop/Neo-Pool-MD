@@ -133,7 +133,7 @@ int main(void)
     for (int b = 4; b <= 7; b++) { shot(-1); hit(b); pot(b); game_evaluate(&G, &T); stats_shot(&S, &x, &G); }
     shot(-1); hit(8); pot(8); game_evaluate(&G, &T); stats_shot(&S, &x, &G);
     stats_game_end(&S, &x, &G);
-    CHECK(G.winner == 0 && p->break_runs == 1 && p->cpu_won[1] == 1 && p->streak == 1 && p->best_run >= 8, "break and run: %d %u %u", G.winner, p->break_runs, p->best_run);
+    CHECK(G.winner == 0 && p->break_runs == 1 && p->cpu_won[CPU_NORMAL] == 1 && p->streak == 1 && p->best_run >= 8, "break and run: %d %u %u", G.winner, p->break_runs, p->best_run);
     CHECK(save_write(&S) && save_load(&L) && L.prof[0].break_runs == 1, "stats survive a save");
 
     /* quitting from the pause menu: before the break nothing counts; after it, an abandoned game only */

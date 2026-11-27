@@ -22,7 +22,7 @@ void game_config_default(game_config_t *c, int mode)
     /* new games default to CPU opponents at NORMAL: seat 2 in the 2-player modes, seats 2-3 in
        cut-throat and killer (P1 is the person); practice is solo */
     c->cpu_mask = mode == GM_PRACTICE ? 0 : (c->players >= 3 ? 6 : 2);
-    c->cpu_level = 1;
+    c->cpu_level = 2;                    /* NORMAL */
     c->push_out = 1;
     c->three_foul = 1;
     c->target = mode == GM_STRAIGHT ? 50 : mode == GM_ONEPOCKET ? 8 : mode == GM_KILLER ? 3 :
@@ -1002,6 +1002,17 @@ void game_cpu_begin(const game_t *g, cpu_t *c, const table_t *t, uint32_t seed)
     fx bx = FOOT_SPOT_X, by = TABLE_H / 2;
     cpu_begin_custom(c, t, g->is_break ? 0 : game_legal_mask(g, t), pockets, prefer, avoid, g->is_break, bx, by, seed);
     cpu_enable_kicks(c);
+    cpu_set_dry(c, g->dry_shots);
+    cpu_allow_push(c, game_push_available(g));
+}
+
+bool game_cpu_play_on(const game_t *g, const table_t *t)
+{
+    /* below PRO the CPU always plays on; PRO plays on only with a decent pot on, else passes it back */
+    if (game_seat_level(g, g->current) < CPU_PRO) return true;
+    int own = game_own_pocket(g, g->current);
+    uint16_t avoid = g->cfg.mode == GM_CUTTHROAT ? cut_group(g, g->current) : 0;
+    return cpu_worth_playing(t, game_legal_mask(g, t), own >= 0 ? (uint8_t)(1u << own) : 0x3F, avoid);
 }
 
 void game_cpu_place(const game_t *g, const table_t *t, fx *x, fx *y)

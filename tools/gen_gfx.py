@@ -6,12 +6,13 @@ src/physics.h (1 table unit = 1 screen pixel, as on the Neo Geo), so pockets, cu
 baulk line and black spot line up exactly with the physics.
 
 Outputs (res/):
-  table.png  320x224, PAL0 - full-screen backdrop: felt, cushions, wood rails, pockets, sights.
-                     HUD areas are left transparent (index 0) so text on BG_B shows through.
+  table.png  320x224, PAL0 - full-screen backdrop: felt, cushions, wood rails, pockets, sights, the carpet
+                     round the table and the HUD panels' trim. The panels' insides are left transparent
+                     (index 0) so text on BG_B shows through on the backdrop colour (PAL0 slot 0).
   balls.png  PAL1 ball tiles (8x8 each) + pot-shrink frames + 16x16 spin-indicator cue ball.
   balls_us.png  the same for the numbered US balls (every mode but English 8-ball), its own PAL1.
   fx.png     PAL3 sprite tiles using the shadow (15) / highlight (14) operators.
-  hud.png    PAL2 power bar tiles.
+  hud.png    PAL2 power bar tiles (bevelled capsule, dithered green -> red fill).
 Run:  python3 tools/gen_gfx.py      (needs Pillow)
 """
 import math, os, random
@@ -47,15 +48,17 @@ SPOT_X = TW * 3 / 4
 OX, OY = 32, 48                      # TABLE_LEFT / TABLE_TOP in main.c
 CUSH = 5.0                           # cushion rubber width (drawn), table units
 RAIL = 15.0                          # wood rail width beyond the cushion
+FRAME_RC = 11.0                      # radius of the wooden frame's outer corners
 
 # ---------------------------------------------------------------- PAL0: table
-P0 = [md(0,0,1),                      # 0 transparent / backdrop
+P0 = [md(0,0,1),                      # 0 transparent; also the backdrop = the HUD panels' colour (CARPET_STYLE)
       md(0,2,1), md(0,3,1), md(0,4,1), md(1,4,2),   # 1-4 felt, dark -> light
-      md(0,2,1), md(0,3,1), md(2,6,3),              # 5 cushion back, 6 cushion body, 7 nose / markings
+      md(0,0,2), md(1,1,3), md(2,6,3),              # 5, 6 carpet (set by CARPET_STYLE), 7 nose / markings
       md(1,0,0), md(2,1,0), md(3,1,0), md(5,3,1),   # 8-11 wood dark -> highlight
       md(0,0,0), md(2,2,2),                         # 12 pocket, 13 pocket leather rim
-      md(7,7,5), md(7,7,7)]                         # 14 ivory sights, 15 white
-# palette slot 5 duplicates slot 1's colour on purpose (cushion back vs darkest felt) to keep roles separate
+      md(7,7,5), md(0,7,6)]                         # 14 ivory sights, 15 trim / HUD labels (CARPET_STYLE)
+# The cushion back and body use felt indices 1 and 2 (they used to have their own copies of those colours in
+# slots 5 and 6, now the carpet's). HUD labels drawn in PAL0 come out in slot 15's colour.
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 def point_in_poly(x, y, poly):
@@ -70,7 +73,7 @@ def point_in_poly(x, y, poly):
 
 def cushion_polys():
     c = CUSH
-    j = 1.2      # side-pocket jaw: the cushion end narrows the throat slightly going back
+    j = JAW
     top_l = [(CN, 0), (SIDE_LO, 0), (SIDE_LO + j, -c), (CN - c, -c)]
     top_r = [(SIDE_HI, 0), (TW - CN, 0), (TW - CN + c, -c), (SIDE_HI - j, -c)]
     polys = [top_l, top_r]
@@ -79,8 +82,44 @@ def cushion_polys():
     polys += [head, [(TW - x, y) for (x, y) in head]]
     return polys
 
-POCKETS = [(-1.0, -1.0, 7.0), (TW + 1.0, -1.0, 7.0), (-1.0, TH + 1.0, 7.0), (TW + 1.0, TH + 1.0, 7.0),
-           (TW / 2, -5.0, 6.0), (TW / 2, TH + 5.0, 6.0)]
+# Pocket drop holes: round, each circle passing through its pocket's two cushion noses, cutting the
+# cushion ends and bulging a couple of pixels into the bed past the mouth line, as a pocket looks from
+# above. (physics.c still drops a ball when its centre crosses the mouth line, the line joining the noses;
+# a ball sitting on the visible lip covers it.) (centre x, centre y, radius)
+POCKET_R_CORNER, POCKET_R_SIDE = 7.0, 6.5
+def _pockets():
+    # corner: centre (t, t) on the diagonal with (CN - t)^2 + t^2 = R^2
+    R = POCKET_R_CORNER
+    t = (2 * CN - math.sqrt(4 * CN * CN - 8 * (CN * CN - R * R))) / 4
+    # side: centre (TW / 2, -c) with c^2 + (MOUTH / 2)^2 = R^2
+    c = math.sqrt(POCKET_R_SIDE ** 2 - (MOUTH / 2) ** 2)
+    return [(t, t, R), (TW - t, t, R), (t, TH - t, R), (TW - t, TH - t, R),
+            (TW / 2, -c, POCKET_R_SIDE), (TW / 2, TH + c, POCKET_R_SIDE)]
+POCKETS = _pockets()
+JAW = 1.2         # side-pocket jaw: the cushion end narrows the throat this much going back
+
+def seg_dist(px_, py_, a, b):
+    ax, ay = a; bx, by = b
+    dx, dy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px_ - ax) * dx + (py_ - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px_ - ax - t * dx, py_ - ay - t * dy)
+
+def cushion_col(x, y, p):
+    """cushion shading: a lit nose along the playing face and round onto each jaw facing, the body, and a
+    dark back strip against the rail"""
+    n = len(p)
+    face = facing = back = 99.0
+    for i in range(n):
+        a, b = p[i], p[(i + 1) % n]
+        d = seg_dist(x, y, a, b)
+        on_face = (a[1] == b[1] and a[1] in (0, TH)) or (a[0] == b[0] and a[0] in (0, TW))
+        on_back = (a[1] == b[1] and a[1] in (-CUSH, TH + CUSH)) or (a[0] == b[0] and a[0] in (-CUSH, TW + CUSH))
+        if on_face: face = min(face, d)
+        elif on_back: back = min(back, d)
+        else: facing = min(facing, d)
+    if face < 1.0 or facing < 0.8: return 7
+    if back < 1.2: return 1
+    return 2
 
 def gen_table():
     W, H = 320, 224
@@ -98,19 +137,19 @@ def gen_table():
             col = 0
             # outer frame with rounded corners
             if ox0 <= x < ox1 and oy0 <= y < oy1:
-                rc = 6.0
-                cx = min(max(x, ox0 + rc), ox1 - rc); cy = min(max(y, oy0 + rc), oy1 - rc)
-                if (x - cx) ** 2 + (y - cy) ** 2 <= rc * rc:
+                cx = min(max(x, ox0 + FRAME_RC), ox1 - FRAME_RC); cy = min(max(y, oy0 + FRAME_RC), oy1 - FRAME_RC)
+                if (x - cx) ** 2 + (y - cy) ** 2 <= FRAME_RC * FRAME_RC:
                     col = -1
             if col == -1:
-                # wood: grain along the rail
-                edge_d = min(x - ox0, ox1 - x, y - oy0, oy1 - y)
+                # wood: grain along the rail; the edge distance follows the rounded corners
+                if x != cx and y != cy: edge_d = FRAME_RC - math.hypot(x - cx, y - cy)
+                else: edge_d = min(x - ox0, ox1 - x, y - oy0, oy1 - y)
                 horiz = (y < -CUSH or y >= TH + CUSH) and -CUSH <= x < TW + CUSH
                 g = grain_rows[sy] if horiz or not (x < -CUSH or x >= TW + CUSH) else grain_cols[sx]
                 n = g * 0.7 + rnd.random() * 0.3
                 col = 9 if n < 0.45 else 10
                 if edge_d < 1.0: col = 8
-                elif edge_d < 2.0: col = 11 if (y - oy0 < 2.0 or x - ox0 < 2.0) else 9
+                elif edge_d < 2.0: col = 11 if ((x - cx) + (y - cy) < 0 if (x != cx and y != cy) else (y - oy0 < 2.0 or x - ox0 < 2.0)) else 9
                 # inner edge of the rail next to the cushion: dark lip
                 inner = (-CUSH - 1 <= x < TW + CUSH + 1) and (-CUSH - 1 <= y < TH + CUSH + 1)
                 if inner: col = 8
@@ -130,20 +169,22 @@ def gen_table():
                     d = min(x, TW - x, y, TH - y)
                     if d < 1.0: col = 1
                     elif d < 2.0 and col > 2: col = 2
-            # pockets: leather rim then hole (cut into rails and cushions)
+            # pockets: the round drop hole, a leather rim where it is cut into the rail, and a dark lip of
+            # cloth where it meets the bed
             for (pcx, pcy, pr) in POCKETS:
                 d2 = (x - pcx) ** 2 + (y - pcy) ** 2
                 if d2 <= pr * pr: col = 12
-                elif d2 <= (pr + 1.2) ** 2 and col not in (0,) and not (0 <= x < TW and 0 <= y < TH): col = 13
-            # cushions over everything except the hole
+                elif d2 <= (pr + 1.2) ** 2 and col not in (0, 12):
+                    col = 1 if (0 <= x < TW and 0 <= y < TH) else 13
+            # cushions over the rail; the round hole cuts their ends (physics.c's jaws are only the nose
+            # points, which lie on the hole's edge), with the lit nose colour running round the cut
             for p in polys:
                 if point_in_poly(x, y, p):
-                    # distance to the nose line (the edge on the playing side)
-                    if -CUSH <= y < 0 or TH <= y < TH + CUSH:
-                        dn = -y if y < 0 else y - TH
-                    else:
-                        dn = -x if x < 0 else x - TW
-                    col = 7 if dn < 1.0 else (6 if dn < CUSH - 1.2 else 5)
+                    col = cushion_col(x, y, p)
+                    for (pcx, pcy, pr) in POCKETS:
+                        d = math.hypot(x - pcx, y - pcy)
+                        if d <= pr: col = 12
+                        elif d <= pr + 0.9: col = 7
             # markings
             if 0 <= y < TH and abs(x - BAULK_X) < 0.5: col = 7
             if (x - SPOT_X) ** 2 + (y - TH / 2) ** 2 <= 1.0: col = 7
@@ -157,7 +198,105 @@ def gen_table():
                 for (gx, gy) in sights:
                     if abs(x - gx) + abs(y - gy) <= 1.6: col = 14
             px[sy * W + sx] = col if isinstance(col, int) else 0
+    carpet_and_panels(px, W, H)
     save(px, W, H, P0, 'table.png')
+
+# ---------------------------------------------------------------- carpet and HUD panels (around the table)
+# Everything outside the table frame used to be transparent (backdrop). Now:
+#   * the HUD panels: top rows 0-2 (y < 24) and bottom rows 25-27 (y >= 200) stay transparent, so the HUD
+#     on BG_B shows through on the backdrop colour (PAL0 slot 0, the panel colour); each has a 4 px trim on
+#     its table side with rounded corners and studs, and a dotted divider above the help line (y 216) and
+#     under the players (y 16). Text glyphs leave their cell's top and bottom pixel rows blank and the ball
+#     icons stay inside rows 1-6, so the trim and dividers never cover any HUD ink.
+#   * the rest is carpet, repeating every 16 px on the tile grid (so it costs only a handful of tiles), with
+#     the table's shadow falling on it to the lower right.
+# Two looks (CARPET_STYLE): 'argyle' matches the title and menus (navy argyle, cyan neon trim, gold gems);
+# 'hall' is a pool-hall carpet (burgundy, dark lattice, brass studs, brass trim).
+# Palette slots used: 5, 6 (freed: the cushion back and body now use felt indices 1 and 2, the same colours)
+# and 15 (unused before), plus existing table colours.
+CARPET_STYLE = 'argyle'
+STYLES = {
+    'argyle': dict(pal={0: md(0,0,1), 5: md(0,0,2), 6: md(1,1,3), 15: md(0,7,6)},
+                   trim=[12, 15, 15, 6], stud=(11, 14), divider=6, studs='ends'),
+    'hall':   dict(pal={0: md(1,1,2), 5: md(3,0,1), 6: md(6,5,2), 15: md(7,7,4)},
+                   trim=[12, 11, 6, 11], stud=(11, 15), divider=11, studs='sights'),
+}
+PANEL_TOP_EDGE, PANEL_BOT_EDGE, PANEL_R = 27, 196, 4      # outermost trim rows; corner radius
+DIVIDERS = (16, 216)
+
+def carpet_px(x, y, style):
+    u, v = x & 15, y & 15
+    if style == 'argyle':
+        if (u, v) in ((7, 7), (8, 7), (7, 8), (8, 8)): return 15 if ((x >> 4) + (y >> 4)) & 1 else 14
+        on_line = (u + v) % 16 == 0 or (u - v) % 16 == 0
+        if on_line and (u & 2) == 0: return 6               # dashed diagonals
+        return 5
+    if abs(u - 8) + abs(v - 8) <= 2:                       # brass stud where the lattice crosses
+        dd = abs(u - 8) + abs(v - 8)
+        return 15 if dd == 0 else 6 if dd == 1 else 9
+    if (u + v) % 16 == 0 or (u - v) % 16 == 0:             # lattice
+        return 3 if (u, v) == (0, 0) else 8
+    if ((u + 2 * v) % 4 == 0) and ((u ^ v) & 1): return 10 # pile sheen
+    return 5
+
+SHADOW = {'argyle': {5: 12, 6: 5, 14: 6, 15: 6},
+          'hall': {5: 8, 10: 9, 9: 8, 6: 11, 11: 9, 15: 11, 3: 1, 8: 12}}
+
+def panel_d(x, y, W):
+    """inward distance from a panel's table-side trim edge, or None outside both panels"""
+    for top in (True, False):
+        e = PANEL_TOP_EDGE if top else PANEL_BOT_EDGE
+        d = (e - y) if top else (y - e)                    # >= 0 inside the panel
+        cy = e - PANEL_R + 1 if top else e + PANEL_R       # corner circle centre (pixel edges)
+        for cx in (PANEL_R, W - PANEL_R):
+            px_c, py_c = x + 0.5, y + 0.5
+            in_corner = (px_c < cx if cx < W / 2 else px_c > cx) and (py_c > cy if top else py_c < cy)
+            if in_corner: d = PANEL_R - math.hypot(px_c - cx, py_c - cy)
+        if d >= 0: return d
+    return None
+
+def in_frame(x, y, x0, y0, x1, y1):
+    """inside the wooden frame's rounded rectangle (screen coordinates)"""
+    if not (x0 <= x < x1 and y0 <= y < y1): return False
+    cx = min(max(x, x0 + FRAME_RC), x1 - FRAME_RC); cy = min(max(y, y0 + FRAME_RC), y1 - FRAME_RC)
+    return (x - cx) ** 2 + (y - cy) ** 2 <= FRAME_RC * FRAME_RC
+
+def carpet_and_panels(px, W, H):
+    st = STYLES[CARPET_STYLE]
+    for k, c in st['pal'].items(): P0[k] = c
+    trim = st['trim']
+    fx0, fy0 = OX - CUSH - RAIL, OY - CUSH - RAIL            # table frame on screen
+    fx1, fy1 = OX + TW + CUSH + RAIL, OY + TH + CUSH + RAIL
+    studs = [9, W // 2, W - 10]                             # gems at the ends and the middle...
+    if st['studs'] == 'sights': studs += [int(OX + TW * k / 8) for k in (1, 2, 3, 5, 6, 7)]   # ...rivets by the sights
+    for y in range(H):
+        for x in range(W):
+            i = y * W + x
+            if px[i] != 0: continue                       # the table itself
+            d = panel_d(x, y, W)
+            if d is not None:
+                if d >= len(trim):                        # panel inside: transparent, but for the dividers
+                    if y in DIVIDERS and 8 <= x < W - 8 and (x & 1) == 0: px[i] = st['divider']
+                    continue
+                c = trim[int(d)]
+                band_y = 25 if y < H // 2 else 198        # the trim's middle
+                px[i] = c
+                continue
+            c = carpet_px(x, y, CARPET_STYLE)
+            # the table's shadow: the frame shifted 3 px down-right
+            if in_frame(x - 3 + 0.5, y - 3 + 0.5, fx0, fy0, fx1, fy1): c = SHADOW[CARPET_STYLE].get(c, c)
+            px[i] = c
+    for band_y in (25, 198):                                # the trims' middle rows
+        for sx in studs:
+            big = sx in (9, W // 2, W - 10)
+            r = 2 if big else 1
+            for y in range(band_y - r, band_y + r + 1):
+                for x in range(sx - r, sx + r + 1):
+                    dd = abs(x - sx) + abs(y - band_y)
+                    if dd > r: continue
+                    c = st['stud'][1] if (x, y) == (sx - (1 if big else 0), band_y - (1 if big else 0)) else \
+                        9 if dd == r and big else st['stud'][0]
+                    px[y * W + x] = c
 
 # ---------------------------------------------------------------- PAL1: balls
 P1 = [md(0,0,0),
@@ -243,7 +382,7 @@ PU = [md(0,0,0),
       md(4,3,0), md(0,0,4)]                        # 14 yellow rim, 15 blue rim
 US_COL = {1: (14, 7), 2: (15, 8), 3: (6, 9), 4: (6, 10), 5: (6, 11), 6: (6, 12), 7: (6, 13)}
 
-def render_us(size, cx, cy, r, num, spec=True):
+def render_us(size, cx, cy, r, num, spec=True, pole=(0.0, 1.0, 0.0)):
     out = [0] * (size * size)
     ss = 6
     for py in range(size):
@@ -259,7 +398,7 @@ def render_us(size, cx, cy, r, num, spec=True):
                         dif = max(0.0, nx * L[0] + ny * L[1] + nz * L[2])
                         acc += 0.2 + 0.8 * dif
                         if nx * Hh[0] + ny * Hh[1] + nz * Hh[2] > 0.975: sp += 1
-                        if abs(ny) < 0.42: band += 1
+                        if abs(nx * pole[0] + ny * pole[1] + nz * pole[2]) < 0.42: band += 1
             c = cov / (ss * ss)
             if c < 0.35: continue
             inten = acc / cov
@@ -308,6 +447,38 @@ def gen_balls_us():
                 px[y * n * 8 + t * 8 + x] = tile[y * 8 + x]
     save(px, n * 8, 8, PU, 'balls_us.png')
 
+# ---------------------------------------------------------------- PAL1 (numbered): striped-ball roll frames
+# balls_roll.png: for each stripe 9..15, 4 travel axes x 16 roll phases (8x8 tiles, PU palette), in the
+# order  tile = ((stripe - 9) * ROLL_AXES + axis) * ROLL_PHASES + phase.
+# Axes (screen, y down): 0 = along x, 1 = down-right diagonal, 2 = along y, 3 = down-left diagonal.
+# The ball rolls forward about the horizontal axis a at right angles to the travel direction u (z points
+# at the viewer). The band's pole is tilted ROLL_TILT off the travel direction towards a, as on a real
+# table where a stripe is hardly ever lined up exactly: pole(t) = cos(T)(u cos t - z sin t) + sin(T) a.
+# Untilted, the band would run round the rim halfway through each turn and the ball would look like the
+# cue ball; tilted, it always crosses the visible face. One turn (2 pi x radius = 20.6 px of rolling)
+# is 16 phases. main.c copies the right tile into VRAM per ball as it rolls.
+ROLL_AXES, ROLL_PHASES, ROLL_TILT = 4, 16, math.radians(50)
+def gen_balls_roll():
+    tiles = []
+    s2 = math.sqrt(0.5)
+    axes = [(1.0, 0.0), (s2, s2), (0.0, 1.0), (-s2, s2)]
+    ct, st = math.cos(ROLL_TILT), math.sin(ROLL_TILT)
+    for num in range(9, 16):
+        for ux, uy in axes:
+            ax, ay = -uy, ux                                  # in-plane, at right angles to travel
+            for ph in range(ROLL_PHASES):
+                t = 2 * math.pi * ph / ROLL_PHASES
+                pole = (ct * ux * math.cos(t) + st * ax, ct * uy * math.cos(t) + st * ay, -ct * math.sin(t))
+                tiles.append(render_us(8, 4.0, 4.0, BALL_R, num, pole=pole))
+    n = len(tiles)
+    px = [0] * (n * 8 * 8)
+    for t, tile in enumerate(tiles):
+        for y in range(8):
+            for x in range(8):
+                px[y * n * 8 + t * 8 + x] = tile[y * 8 + x]
+    save(px, n * 8, 8, PU, 'balls_roll.png')
+    return tiles
+
 # ---------------------------------------------------------------- PAL3: shadow / highlight operators
 P3 = [md(0,0,0)] + [md(0,0,0)] * 13 + [md(7,7,7), md(7,6,1)]   # 15 doubles as yellow HUD text on planes
 
@@ -342,25 +513,96 @@ def gen_fx():
     save(px, n * 8, 8, P3, 'fx.png')
 
 # ---------------------------------------------------------------- PAL2: HUD
-P2 = [md(0,0,0), md(2,2,3), md(1,1,1),
-      md(0,6,0), md(2,7,0), md(4,7,0), md(6,7,0), md(7,6,0), md(7,4,0), md(7,2,0), md(7,0,0),
-      md(4,4,5), md(0,0,0), md(0,0,0), md(5,5,6), md(7,7,7)]   # 15 = white text
+P2 = [md(0,0,0), md(2,2,4), md(0,0,0),                      # 0, 1 bar rim, 2 empty well
+      md(0,6,0), md(2,7,0), md(4,7,0), md(6,7,0), md(7,6,0), md(7,4,0), md(7,2,0), md(7,0,0),   # 3-10 fill
+      md(1,1,3), md(4,4,6), md(7,7,6), md(5,5,6), md(7,7,7)]   # 11 ticks, 12 lit rim bevel, 13 gloss, 15 = white text
+
+# Cue-lift icon: a side view of the cue ball on the cloth with the cue behind it, raised one notch per
+# level (main.c's elev, 0..CURL_LEVELS), and a dotted level line from the tip so the angle reads at a
+# glance. 32x16 = 4x2 tiles per level, appended to hud.png after the power bar (tile 68 + level * 8 +
+# row * 4 + col). PAL2 colours: ball 12/14/15 with a 1 outline, cloth 3, cue tip 11, ferrule 15,
+# shaft 8 with a 7 top edge, butt 10, level line 12.
+CUE_LEVELS = 4
+CUE_ANGLES = [0, 7, 14, 21, 28]          # degrees drawn for each level (a picture, not the physics angle)
+def cue_lift_frame(level):
+    W, H, ss = 32, 16, 4
+    bx, by, br = 25.0, 10.6, 4.9
+    ang = math.radians(CUE_ANGLES[level])
+    ux, uy = -math.cos(ang), -math.sin(ang)      # from the tip back along the cue (left, up)
+    nx, ny = -uy, ux                              # across the cue (towards its underside)
+    # the tip touches the ball's back, a little above centre as the cue rises
+    tx = bx - br * math.cos(ang * 0.6) - 0.3; ty = by - br * math.sin(ang * 0.6) * 0.8
+    out = [0] * (W * H)
+    for py in range(H):
+        for px_ in range(W):
+            votes = {}
+            for sy in range(ss):
+                for sx in range(ss):
+                    x = px_ + (sx + 0.5) / ss; y = py + (sy + 0.5) / ss
+                    c = 0
+                    if y >= 15.0 and x >= 13.0: c = 3                     # cloth
+                    dxb, dyb = x - bx, y - by
+                    d = math.hypot(dxb, dyb)
+                    if d <= br:
+                        if d > br - 0.8: c = 1
+                        else:
+                            l = (-dxb * 0.55 - dyb * 0.7) / br            # lit from the upper left
+                            c = 15 if l > 0.25 else 14 if l > -0.55 else 12
+                    # the cue: along u from the tip, length 23, radius 0.9 -> 1.5
+                    t = (x - tx) * ux + (y - ty) * uy
+                    o = (x - tx) * nx + (y - ty) * ny
+                    if 0 <= t <= 23:
+                        rad = 0.9 + 0.6 * t / 23
+                        if abs(o) <= rad:
+                            c = 11 if t < 1.2 else 15 if t < 3.0 else 10 if t > 17 else (7 if o < -rad * 0.35 else 8)
+                    # dotted level line from the tip, only when the cue is raised
+                    if level and c == 0 and abs(y - ty) < 0.5 and tx - 15 < x < tx - 1 and int(x) % 2 == 0: c = 12
+                    votes[c] = votes.get(c, 0) + 1
+            best = max(votes, key=lambda k: (votes[k] if k else votes[k] * 0.9))
+            if votes.get(best, 0) * 3 >= ss * ss or best == 0: out[py * W + px_] = best if votes[best] * 2 >= ss * ss or best != 0 else 0
+    return out
+
+def cue_lift_tiles():
+    tiles = []
+    for lv in range(CUE_LEVELS + 1):
+        f = cue_lift_frame(lv)
+        for ty in range(2):
+            for tx in range(4):
+                tiles.append([f[(ty * 8 + y) * 32 + tx * 8 + x] for y in range(8) for x in range(8)])
+    return tiles
 
 def gen_hud():
     # 0 blank, 1 empty cell, then for each of the 8 cells k (green -> red) the cell filled w = 1..8 px:
-    # 2 + k*8 + w-1. The cells join into one 64 px bar (one pixel per power step); outline rows 1 and 6,
-    # end caps on the first cell's left and the last cell's right column.
+    # 2 + k*8 + w-1; 66, 67 the empty end cells. The cells join into one 64 px capsule (one pixel per power
+    # step): a dark rim with a lit lower bevel, a recessed well with a tick between cells, and the fill a smooth
+    # dithered green -> yellow -> red sweep with a glossy top row and a shaded bottom row. The ends are
+    # rounded and their outer column is rim, as before.
+    def fill_col(g, y):
+        t = g * 8.0 / 64.0
+        base = int(t); frac = t - base
+        c = 3 + min(7, base + (1 if frac > (BAYER[y & 3][g & 3] + 0.5) / 16.0 else 0))
+        return c
     def cell(k, w):
         t = [0] * 64
         for y in range(8):
             for x in range(8):
+                g = k * 8 + x
+                end = (k == 0 and x == 0) or (k == 7 and x == 7)
                 if y in (0, 7): v = 0
-                elif y in (1, 6) or (k == 0 and x == 0) or (k == 7 and x == 7): v = 1
-                else: v = (3 + k) if x < w else 2
+                elif end: v = 0 if y in (1, 6) else 1          # rounded cap
+                elif y == 1: v = 1
+                elif y == 6: v = 12
+                elif x < w:                                     # filled
+                    v = fill_col(g, y)
+                    if y == 2: v = 13 if (g & 1) == 0 else v    # gloss
+                    elif y == 5 and ((g + y) & 1): v = 2        # shade
+                else:                                           # empty well
+                    v = 1 if y == 2 else 2
+                    if x == 0 and k != 0 and y in (3, 4): v = 11   # segment tick
                 t[y * 8 + x] = v
         return t
-    empty = cell(-1, 0)
-    tiles = [[0] * 64, empty] + [cell(k, w) for k in range(8) for w in range(1, 9)] + [cell(0, 0), cell(7, 0)]   # 66, 67: empty end cells
+    tiles = [[0] * 64, cell(-1, 0)] + [cell(k, w) for k in range(8) for w in range(1, 9)] + [cell(0, 0), cell(7, 0)]
+    tiles += cue_lift_tiles()
     n = len(tiles)
     px = [0] * (n * 64)
     for t, tile in enumerate(tiles):
@@ -368,6 +610,7 @@ def gen_hud():
             for x in range(8):
                 px[y * n * 8 + t * 8 + x] = tile[y * 8 + x]
     save(px, n * 8, 8, P2, 'hud.png')
+    return tiles
 
 if __name__ == '__main__':
-    gen_table(); gen_balls(); gen_balls_us(); gen_fx(); gen_hud()
+    gen_table(); gen_balls(); gen_balls_us(); gen_balls_roll(); gen_fx(); gen_hud()

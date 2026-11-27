@@ -7,11 +7,13 @@ IMAGE   img_table  "table.png"  NONE ALL
 TILESET ts_balls   "balls.png"  NONE NONE
 PALETTE pal_balls  "balls.png"
 TILESET ts_balls_us "balls_us.png" NONE NONE
+TILESET ts_balls_roll "balls_roll.png" NONE NONE
 PALETTE pal_balls_us "balls_us.png"
 TILESET ts_fx      "fx.png"     NONE NONE
 PALETTE pal_fx     "fx.png"
 TILESET ts_hud     "hud.png"    NONE NONE
 PALETTE pal_hud    "hud.png"
+TILESET ts_cue     "cue.png"    NONE NONE   # the fine-aim cue stick (tools/gen_cue.py), PAL2 colours
 
 # Music: original tracks written as VGM by tools/gen_music.py (YM2612 + PSG + one PCM drum stream).
 XGM2    mus_trance  "music/trance.vgm"

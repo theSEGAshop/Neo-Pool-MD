@@ -2,7 +2,7 @@
  *
  * After 5 minutes with no buttons pressed on the main menu or the options screens, the computer plays
  * games on its own: a random mode (never practice, never the same mode twice running), every seat a
- * CPU. CPU saves take the seats first, in a random order; any seats left over get made-up CPUs at a
+ * CPU. CPU saves (but not those set to stay out of demo games) take the seats first, in a random order; any seats left over get made-up CPUs at a
  * random level. The mode's own rule options are the ones last set on the menu; the demo never changes
  * the remembered settings (save.mode, save.cfg, save.seat_profile). The front end (main.c) keeps the
  * statistics: a finished game counts for the CPU saves at the table, an interrupted one is forgotten. */

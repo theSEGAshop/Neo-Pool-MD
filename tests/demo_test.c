@@ -55,7 +55,7 @@ static void test_pick(void)
         for (int s = 0; s < n; s++) CHECK(game_seat_cpu(&tmp, s), "pick %d: seat %d not a CPU", k, s);
         for (int s = 0; s < GM_MAX_PLAYERS; s++) {
             if (s >= n) { CHECK(d.seat[s] == 0xFF && d.level[s] == -1, "pick %d: seat %d beyond the table is filled", k, s); continue; }
-            CHECK(d.level[s] >= 0 && d.level[s] <= 2, "pick %d: level %d", k, d.level[s]);
+            CHECK(d.level[s] >= 0 && d.level[s] < CPU_LEVELS, "pick %d: level %d", k, d.level[s]);
             if (d.seat[s] == 0xFF) { made_up++; continue; }
             with_saves++;
             CHECK(d.seat[s] < NUM_PROFILES && S.prof[d.seat[s]].used && S.prof[d.seat[s]].kind == PK_CPU,

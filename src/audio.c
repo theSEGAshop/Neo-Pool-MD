@@ -225,6 +225,11 @@ static void music_start(u8 id)
     if (id == 0xFF) { if (music_cur != 0xFF) XGM2_stop(); music_cur = 0xFF; return; }
     music_cur = id;
     XGM2_setLoopNumber(-1);                   /* loops until the play timer ends its turn */
+    /* the volume goes in BEFORE the song starts: XGM2 scales each channel's level as the song writes it, and
+       most songs set their instruments' levels once at the very start - set afterwards, those channels kept
+       full volume and only the parts that change level later got quieter */
+    XGM2_setFMVolume(fm_level());
+    XGM2_setPSGVolume(psg_level());
     if (id == TITLE_SONG) XGM2_play(mus_trance);
     else { music_last = id; XGM2_play(LIB[id].data); }
     XGM2_setFMVolume(fm_level());

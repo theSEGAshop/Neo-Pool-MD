@@ -12,7 +12,8 @@ What is included
   killer, 3-ball and practice (rules and sources: docs/RULES.md and "Game modes" below)
 - Battery save: up to 10 saves, each a person or a CPU player with its own level, with their
   statistics, a passcode, and a master save; and the last settings
-- Aiming with power, spin / English (top, draw, side)
+- Aiming with power, spin / English (top, draw, side) and curl (a raised cue: swerve / masse)
+- Rolling stripes: the numbered set's striped balls turn as they roll
 - Computer opponent that thinks over multiple frames
 - Title screen, placement, aiming, shot resolution, frame end, pause menu, stats screen
 
@@ -45,7 +46,7 @@ Pads      Menus: pad 1. In a game each person plays on their own pad, detected a
           one pad: everyone on pad 1; two pads: 2 people P1 pad 1, P2 pad 2; 3: P1+P2 pad 1, P3
           pad 2; 4: P1+P2 pad 1, P3+P4 pad 2; Team Player / EA 4-Way Play: person N on pad N.
           Every player's pad can pause at any time (CPU turns and other players' shots too): hold
-          Start, or tap it when it has no other use; the shooter's tap still toggles fine aim. The
+          Start, or tap it when it has no other use (the shooter's tap picks the next ball). The
           pad that paused (or pad 1) works the pause menu; pad 1 also works the end-of-game screen.
 Placing   D-pad: move the cue ball (hold B for fine steps), A: place
 Aiming    Left/Right: aim (tap = one step of 1.41 deg, hold to repeat)
@@ -53,19 +54,29 @@ Aiming    Left/Right: aim (tap = one step of 1.41 deg, hold to repeat)
           10 frames, 2 steps a frame after half a second). Every shot starts at 25% (16/64).
           B + D-pad: spin / English (strike point shown on the cue ball icon). Every shot starts
           with a dead-centre strike: stun / stop on a straight shot, no follow-through.
-          C: cycle through the balls you may legally hit (nearest first), A: shoot
+          C + Up/Down: raise / lower the cue for curl, 4 levels (^1-^4 beside the spin ball; every
+          visit starts level). With side on, the cue ball curls towards the side struck while it
+          slides, then grips and runs straight: full side at ^4 swerves about 31 degrees, each
+          level adds about 8 (any power). No side: no curl. The aim guide bends to show the path.
+          Start (short tap): the next ball you may legally hit (nearest first)
+          A: FINE AIM (cueing mode); A again: shoot. A short tap of B on its own: back to normal
+          aiming (holding B for spin doesn't).
+          While B or C is held the help line shows what they do.
           Call shot (10-ball, 14.1): the obvious pocket for the ball on is called for you (that
           pocket blinks with the ball's colour; HUD "CALL n > TM"); B + C: call the next pocket.
           Choosing another ball goes back to its obvious pocket.
-          Start (tap): FINE AIM (cueing mode) on / off
-          B + A: push-out (9/10/7-ball, on the shot after the break)
+          B + A: push-out (9/10/7-ball, on the shot after the break), as the second A press
           After a push-out or an uncalled ball (10-ball): A play on, C pass it back
 Cut-throat group: after the first legal pot the potter chooses a group, Left/Right then A
           (the counts show the balls of each group left); the second player to pot chooses from
           the two left; the third gets the last.
 Pause     Hold Start (half a second) at any time, or tap Start while the balls roll, the CPU
           plays or the cue ball is in hand: the game freezes and a panel shows
-          RESUME / QUIT TO MENU. Up/Down, A: choose; Start or B: resume. Quitting asks again
+          RESUME / MUSIC / QUIT TO MENU (MUSIC only when pad 1 paused). Up/Down, A: choose; Start or
+          B: resume. MUSIC: the title's OPTIONS > MUSIC in a bigger panel (volume, sound effects,
+          play mode, play timer, now playing, LIBRARY > genre > songs: A or Left/Right on/off, C play
+          it now); B: back a page, Start: straight back to the game; saved when you leave. The balls
+          are hidden while it is open. Quitting asks again
           (NO, KEEP PLAYING / YES, QUIT) and goes back to the title; the game counts as
           abandoned for the profiles at the table (see Save and statistics).
 Link play C: OPTIONS > LINK PLAY: a game on two consoles joined by a Zero Tolerance link cable (port 2 of
@@ -103,8 +114,9 @@ Demo      After 5 minutes with no button pressed on the title menu or the option
           dropped and the next one starts.
 Fine aim  Left/Right: nudge the aim by 1/16384 turn (0.022 deg); hold to repeat, speeding up
           (every 4th frame, then every frame, then 4 and 16 steps a frame)
-          C: line up on the exact centre of the next legal ball; Up/Down power, B + D-pad spin
-          and A shoot as usual; Start: back to normal aiming (each visit starts in normal aiming)
+          Start (tap): line up on the exact centre of the next legal ball (and back to normal aiming);
+          Up/Down power, B + D-pad spin, C + Up/Down cue angle; A: shoot; a short tap of B: back
+          to normal aiming (each visit starts in normal aiming)
           Extended guide: longer object-ball line and the cue ball's tangent (stun) line.
 Readouts  (second HUD row, while aiming)
           AIM 123.45  aim direction in degrees, 0 = towards the rack, clockwise on screen
@@ -229,6 +241,53 @@ Enjoy!
 
 CHANGES
 -------
+2026-11-27 - rolling stripes, curl, new aiming controls, music in the pause menu
+- Tested on two real consoles (link cable) with the 2026-11-26 build: watching the other console's aim,
+  the tall menu panel's bottom edge and the all-CPU auto-rack all work. Some menus have alignment
+  issues still to look at.
+- Rolling stripes (tested on hardware): the numbered set's stripes 9-15 turn as they roll, in 4 travel
+  directions x 16 frames a turn (res/balls_roll.png, made by tools/gen_gfx.py gen_balls_roll from a
+  striped sphere; the band is tilted 50 degrees off the travel line so it never hides at the rim).
+  Each ball has its own VRAM tile, rewritten only when its frame changes (src/main.c roll_update).
+  The turn follows the ball's roll vector, so it is tied to the distance rolled and a screw shot's
+  back spin turns the stripe backwards while it slides; at most 3 frames a frame (fast balls spin at
+  that rate). Frozen while paused or aiming. A racked ball looks exactly as before. Display only.
+- Curl (swerve / masse): C + Up/Down raises the cue (4 levels). src/physics.c table_shot_curl, called
+  straight after the strike, turns the raised cue's side into a sideways part of the roll vector; the
+  cloth's sliding friction bends the path (a parabola) until the ball grips. Checked on the host build
+  of physics.c: 8.5 / 16.7 / 24.2 / 31 degrees at the 4 levels with full side, the same at any power;
+  a level cue is unchanged (CURL_MAX in physics.h tunes it).
+- The aim guide follows a curled shot: the sliding part is worked out from the same strike (the physics
+  on a scratch ball) and tested as 8 chords, then the straight run after it. Against the real shot it
+  lands within 0.3 px sideways of the contact point. Recalculated only when the aim, power, spin, cue
+  angle or balls change. The CUT / OVL readouts use the curve's last approach.
+- LINK PLAY: the cue angle goes with the shot (NA_SHOT flag bits 1-3, push-out stays bit 0) and with the
+  watched aim (bits 1-3 of byte 6), so the curve is the same on both consoles and the watching guide
+  bends too. Both consoles need this build.
+- New aiming controls: A goes into fine aim, A again shoots; a short tap of B leaves fine aim; Start
+  (short tap, on release) picks the next legal ball and leaves fine aim; holding Start pauses as before
+  (the ball doesn't change); C no longer picks the ball. New help lines, including ones while B or C
+  is held.
+- Pause menu: MUSIC (pad 1 only) with the title's music settings and library; saved on the way out.
+- Checked here with a stand-in SGDK header (main.c compiles clean with -Wall -Wextra) and a host
+  run of the real input code frame by frame; not yet built with SGDK or played on hardware.
+
+2026-11-26 (Frankie) - after the first two-console tests
+- CPU v CPU no longer gets stuck: when nothing has been potted for 6 shots, the CPU's safeties turn into
+  firmer, off-centre break-up shots (and its kicks vary), so two CPUs stop repeating the same touch off a
+  cushion until the stalemate rule re-racks. In 600 simulated games of every mode: no stalemates (there
+  were 3 in 400 of 10-ball and 14.1 before). English 8-ball's CPU is unchanged. (src/cpu.c, modes.c)
+- Cut-throat's groups are coloured: reds 1-5, yellows 6-10, blues 11-15, and named that way on screen.
+- LINK PLAY: you can watch the other console's player line up - the aim guide, power bar, spin dot, the
+  cue ball in hand and the called pocket move as they do (their CPU's chosen shot too). These are sent
+  only when the link has nothing else to send and never affect the game (src/net.c: T_AIM; protocol 2,
+  so both consoles need this build).
+- Options > LINK PLAY's description fits the screen ("TWO CONSOLES: CABLE OR ADAPTER, PORT 2").
+- Every seat a CPU: at the end of a frame the CPU racks the next one by itself after 5 seconds, game
+  after game (A: at once, C: the title). In a link game the host's console does it.
+- The tall menu panel (Music, Memory, the stats pages, LINK PLAY, LINK TEST, names and passcodes) has
+  its bottom edge back: the label row moved up one and takes the separator's place.
+
 2026-11-26 (Frankie) - LINK PLAY in a web browser, and three link fixes found with it
 - adapter/emu/: the game in the browser page ("This browser"): Genesis Plus GX with a virtual link adapter
   in port 2, running the Pico's own bridge/channel code. Browser players and Mega Drive players play each

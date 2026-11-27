@@ -13,7 +13,9 @@
 #define NUM_PROFILES 10
 #define NAME_LEN     8
 #define SAVE_MAGIC   0x4E505356u      /* "NPSV" */
-#define SAVE_VERSION 3        /* 3: 10 saves, CPU saves, passcodes, the master save (older saves start fresh) */
+#define SAVE_VERSION 4        /* 3: 10 saves, CPU saves, passcodes, the master save; 4: ranking record
+                                 (older saves start fresh) */
+#define RANK_MIN     5        /* ranked games a save needs before it gets a place in the rankings */
 #define SETTINGS_REV 1   /* in the header's pad: older saves get the current mode defaults once (profiles kept) */
 #define SAVE_BANK_SIZE 0x1000         /* bytes per bank (SRAM offsets 0 and 0x1000) */
 #define PASS_MIN 4
@@ -38,10 +40,17 @@ typedef struct {
     uint16_t best_run;                /* most balls in one visit */
     uint16_t longest_pot;             /* 1/16 px, from where the ball lay to the pocket */
     uint16_t safeties, safety_wins;   /* legal shots that potted nothing; ...and the next player failed */
-    uint16_t cpu_won[3], cpu_lost[3]; /* against the computer, per level */
+    uint16_t cpu_won[CPU_LEVELS], cpu_lost[CPU_LEVELS]; /* against the computer, per level */
     uint16_t pushouts, games_vs_humans;
-    uint16_t abandoned, pad_a;        /* games quit from the pause menu after the break: not played/won/lost */
-    uint8_t  cpu_level;               /* CPU saves: 0 easy, 1 normal, 2 pro */
+    uint16_t abandoned;               /* games quit from the pause menu after the break: not played/won/lost */
+    uint8_t  no_demo, pad_a;          /* CPU saves: 1 = kept out of the attract demo's games (0, in them, by default) */
+    uint8_t  it_table, it_cue, it_carpet, pad_it;   /* the reward items this save uses (src/items.h; 0 = the game's own) */
+    uint16_t rank_played, rank_won;   /* ranked games: finished games with at least one other save at the table
+                                         (a person or a CPU save); the rankings are by their win percentage */
+    uint16_t link_played, link_won, link_lost, pad_l;   /* finished link-cable / online games (any mode);
+                                         a disconnect is not a game */
+    uint8_t  cpu_level;               /* CPU saves: 0 beginner, 1 easy, 2 normal, 3 pro */
+    cpu_learn_t learn;                /* CPU saves: what it has learned from its shot tests (cpu.h) */
     uint8_t  pass_len, pass[PASS_MAX];   /* passcode (PB_ symbols): needed to edit or erase the save */
 } profile_t;
 
@@ -61,8 +70,9 @@ typedef struct {
     uint32_t magic;
     uint16_t version, seq, size, pad;
     /* settings remembered between sessions */
-    uint8_t  mode, master, seat_profile[GM_MAX_PLAYERS], pad2[2];  /* master: slot of the first save made (0xFF none):
-                                         its passcode deletes other saves and wipes them all */
+    uint8_t  mode, master, seat_profile[GM_MAX_PLAYERS], intro_seen, pad2;  /* master: slot of the first save made
+                                         (0xFF none): its passcode deletes other saves and wipes them all.
+                                         intro_seen: the how-saves-work screen has been read (shown once) */
     game_config_t cfg[GM_COUNT];
     profile_t prof[NUM_PROFILES];
     music_cfg_t mus;
@@ -87,6 +97,7 @@ typedef struct {
     bool     others_shot;             /* someone other than the breaker has been to the table */
     int8_t   safety_seat;             /* seat whose last shot was a safety/miss, waiting to see the reply */
     bool     started;                 /* a shot has been played this game */
+    bool     link;                    /* a link-cable / online game (set by the front end after stats_game_begin) */
     uint32_t frames;                  /* 60 Hz frames played this game */
 } stats_ctx_t;
 

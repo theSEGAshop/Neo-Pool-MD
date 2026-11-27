@@ -124,6 +124,18 @@ bool table_shoot_spin(table_t *t, fx dir_x, fx dir_y, fx power, fx side, fx top)
     return true;
 }
 
+void table_shot_curl(table_t *t, fx elev)
+{
+    ball_t *c = &t->balls[BALL_CUE];
+    if (elev <= 0 || c->sz == 0 || c->state != BALL_ON_TABLE) return;
+    if (elev > FX_ONE) elev = FX_ONE;
+    fx sp = fx_len(c->vx, c->vy);
+    if (sp == 0) return;
+    fx k = fx_div(fx_mul(-c->sz, fx_mul(elev, CURL_MAX)), sp);   /* -sz > 0: struck right of centre */
+    c->rx += fx_mul(-c->vy, k);                                   /* (-vy, vx) / sp: right of travel on */
+    c->ry += fx_mul(c->vx, k);                                    /* screen (y down)                    */
+}
+
 bool table_shoot(table_t *t, fx dir_x, fx dir_y, fx power)
 {
     return table_shoot_spin(t, dir_x, dir_y, power, 0, SPIN_ROLL_TOP);
@@ -188,6 +200,7 @@ static inline int ball_id(const table_t *t, const ball_t *b)
 static uint16_t step_same;
 
 phys_sound_t phys_sound;
+uint16_t phys_touch[NUM_BALLS];
 
 static void __attribute__((noinline)) collide_hit(table_t *t, ball_t *a, ball_t *b, fx dx, fx dy, fx rsum)
 {
@@ -209,6 +222,10 @@ static void __attribute__((noinline)) collide_hit(table_t *t, ball_t *a, ball_t 
     fx rel = van - vbn;                 /* > 0: approaching */
     if (rel <= 0) return;
     if (rel > phys_sound.ball_hit) phys_sound.ball_hit = rel;        /* sound hook only */
+    {                                                                 /* contact hook only (mini games) */
+        const int ia = ball_id(t, a), ib = ball_id(t, b);
+        phys_touch[ia] |= (uint16_t)(1u << ib); phys_touch[ib] |= (uint16_t)(1u << ia);
+    }
 
     if (a == &t->balls[BALL_CUE] && t->ev.first_contact < 0) t->ev.first_contact = (int8_t)ball_id(t, b);
 

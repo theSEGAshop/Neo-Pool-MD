@@ -8,13 +8,17 @@
  *
  * Controls:
  *   D-pad        Aim (left/right), power (up/down), move cue ball when placing
- *   A            Shoot / confirm
- *   B            Hold + D-pad for spin (English)
- *   C            Cycle focus through the legal balls (the focused ball is the called ball in 10-ball/14.1)
- *   Start        Cueing (fine aim) mode on/off (tap, while aiming)
- *   Start (hold) Pause menu: RESUME / QUIT TO MENU (confirmed). Also a tap of START while the balls roll,
- *                the CPU plays or the cue ball is in hand, or B + C at any time. The game is frozen.
- *   B + A        Push-out (9/10/7-ball, the shot after the break)
+ *   A            Aiming: the first press goes into cueing (fine aim) mode, the second plays the shot.
+ *                Elsewhere: confirm
+ *   B            Hold + D-pad for spin (English); a short tap on its own leaves fine aim
+ *   C            Hold + up/down: raise / lower the cue (4 levels, the cue-lift picture on the HUD). With side on, the cue ball
+ *                curls towards the side struck (table_shot_curl) and the aim guide bends to show it
+ *   Start        A short tap while aiming: the next legal ball (the focused ball is the called ball in
+ *                10-ball/14.1); it also leaves fine aim
+ *   Start (hold) Pause menu: RESUME / CONTROLS / MUSIC (player 1's pad) / QUIT TO MENU (confirmed). Also a tap of
+ *                START while the balls roll, the CPU plays or the cue ball is in hand. The game is frozen.
+ *   B + A        Push-out (9/10/7-ball, the shot after the break), as the second A press
+ *   B + C        Call another pocket (call-shot games)
  *   After a push-out / an uncalled ball: A play on, C pass the table back
  *   Title screen: header row = game mode; UP/DOWN select, LEFT/RIGHT change, A or START begins, B stats (src/title.c)
  */
@@ -36,6 +40,7 @@
 #include "title.h"
 #include "audio.h"
 #include "splash.h"
+#include "items.h"
 #include "demo.h"
 #include "link_md.h"
 
@@ -54,7 +59,10 @@
 #define HUD_TOP      1     /* player row */
 #define HUD_MSG      2     /* message row */
 #define HUD_BAR      25    /* power / spin row */
-#define HUD_HELP     27    /* controls help row */
+#define HUD_HELP     27    /* prompt row (left) and OVL (right) */
+#define HUD_SPIN_X   17    /* spin ball, 2x2 tiles on the power / AIM rows */
+#define HUD_CUE_X    20    /* cue-lift picture, 4x2 tiles beside it */
+#define HUD_PROMPT_W 24    /* the prompt's width while aiming (OVL sits to its right) */
 
 /* pad bits K_*: title.h */
 
@@ -68,7 +76,7 @@ _Static_assert((FX_ONE / POWER_STEPS) * 8 == FX_ONE / 8, "power step k of the ol
 #define GUIDE_MAX_DOTS  28
 #define GUIDE_FLAT_DOTS 10           /* cap for near-horizontal lines (VDP: 20 sprites per scanline) */
 
-typedef enum { APP_SETUP, APP_PLAY } app_t;
+typedef enum { APP_SETUP, APP_PLAY, APP_MINI } app_t;   /* APP_MINI: the pause menu's mini games (mini_md.inc) */
 
 static table_t table;
 static game_t game;              /* every mode; English 8-ball runs in the original engine inside it */
@@ -78,8 +86,11 @@ static char seat_name[GM_MAX_PLAYERS][NAME_LEN + 1];
 static const char *names[GM_MAX_PLAYERS] = { seat_name[0], seat_name[1], seat_name[2], seat_name[3] };
 static s8 guide_hit = -1;        /* first ball on the human's aim line (the call when nothing is focused) */
 static bool paused;                  /* the pause menu is open: the game is frozen */
+static bool pad6(u16 j);               /* a 6-button pad (read_joy, further down) */
+static u16 shooter_joy, pause_joy;     /* the pad in play; the pad that opened the pause (set further down) */
+enum { PM_NONE, PM_MUSIC, PM_LIBRARY, PM_GENRE, PM_CONTROLS, PM_PLAYERS };
+static u8 pm_page;                    /* the pause menu's MUSIC pages (player 1), PM_NONE: the menu itself */
 static u8 pause_row, pause_confirm, start_held;
-static bool start_fine0;             /* fine aim before this START press (a long press must not toggle it) */
 static app_t app;
 /* the idle demo (src/demo.h): after 5 minutes untouched on the menu or options the CPU plays random games */
 static bool demo;                    /* the demo is playing */
@@ -107,6 +118,17 @@ static char read_side;         /* which way the object ball is cut: 'L', 'R' or 
 static s8 focus_id = -1;
 static u8 aim_hold;
 static s8 spin_x, spin_y;
+/* curl: how far the back of the cue is raised (C + up/down), 0 = level. With side on, the cue ball
+ * swerves towards the side struck (table_shot_curl); with no side it does nothing. */
+#define CURL_LEVELS 4
+static u8 elev;
+static bool b_armed;                   /* B went down on its own: a short tap leaves fine aim */
+static u8 b_hold;                      /* frames B has been down (a tap is shorter than B_TAP) */
+#define B_TAP 20
+static u8 held_bc;                     /* bit 0 B, bit 1 C down while aiming (the help line follows them) */
+static bool start_tap, start_armed;    /* START: a short tap this frame (next ball); pressed outside the pause */
+#define TWO_SEVENTHS_GUIDE ((fx)18725) /* 65536 * 2/7, as physics.c */
+static fx elev_fx(u8 e) { return (fx)e * (FX_ONE / CURL_LEVELS); }
 static u8 power, pow_hold;
 static s8 auto_pocket = -1, pocket_sel = -1, pocket_ball = -1;   /* call shot: obvious pocket, player's choice, for which ball */
 static u8 choose_sel;                /* cut-throat: group shown in the choice */
@@ -146,6 +168,7 @@ static u16 tile_balls_en, tile_balls_us;
 #define HT_EMPTY  1
 #define HT_EMPTY_END(k) ((k) == 0 ? 66 : (k) == 7 ? 67 : HT_EMPTY)   /* the bar's capped ends */
 #define HT_PART(k, w) (2 + (k) * 8 + (w) - 1)  /* power bar cell k (0..7, green -> red) filled w (1..8) px */
+#define HT_CUE(e, k)  (68 + (e) * 8 + (k))     /* cue-lift picture for cue level e (0..4): 4x2 tiles, k row-major */
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -165,7 +188,7 @@ static void cursor_reset(void)
     }
 }
 
-static void spin_reset(void) { spin_x = 0; spin_y = 0; }
+static void spin_reset(void) { spin_x = 0; spin_y = 0; elev = 0; b_armed = FALSE; }
 
 static void focus_on(int id)
 {
@@ -199,6 +222,30 @@ static void spin_try(s8 dx, s8 dy)
 static int actor_seat(void) { return game_choosing(&game) ? game_choose_seat(&game) : game_current(&game); }
 static bool actor_local(void) { return !netplay || net_seat_local(&md_net, actor_seat()); }
 static bool cpu_to_play(void) { return actor_local() && game_seat_cpu(&game, actor_seat()); }
+
+/* every seat is played by a CPU (auto_next racks the next frame by itself) */
+static bool all_cpu(void)
+{
+    for (int p = 0; p < game_seats(&game); p++) if (!game_seat_cpu(&game, p)) return FALSE;
+    return TRUE;
+}
+
+/* ---- watching the other console's player line up (src/net.h, net_send_aim): what they are doing is
+ * shown with the same guide, power bar and spin dot as our own aiming, but it is only a picture ---- */
+enum { RW_NONE, RW_AIM, RW_PLACE, RW_CPU_AIM, RW_CPU_PLACE };
+static u8 remote_kind;                     /* what the other console last showed for this turn (RW_*) */
+static s8 remote_call = -1, remote_pocket = -1;
+/* ...and what we last sent of our own player (aim_share) */
+#define AIM_SEND_FRAMES    8               /* at most about 7 a second (the link sends them only when idle) */
+#define AIM_REFRESH_FRAMES 60              /* unchanged: again once a second (one may have been dropped) */
+static u8 aim_sent_frames = 0xFF, aim_last[NET_AIM_MAX], aim_last_n;
+static bool watching_turn(void) { return netplay && !actor_local(); }
+/* our own player aiming, or the other console's player as last seen */
+static bool shown_human_aim(void)
+{
+    if (game_phase(&game) != PHASE_AIM) return FALSE;
+    return watching_turn() ? remote_kind == RW_AIM : !cpu_to_play();
+}
 
 /* The spin cursor (spin_x, spin_y, inside a circle of SPIN_STEPS) -> the strike point on the cue ball, as
  * fractions of its radius (side right, top up; what table_shoot_spin takes). The centre is a dead-centre
@@ -246,7 +293,7 @@ static u16 spr_n;
 #define PX 9
 #define PY 9
 #define PW 22
-#define PH 9
+#define PH 12
 
 /* Written straight into SGDK's sprite cache (what VDP_setSpriteFull does, without the call): this runs
  * for every ball, shadow and guide dot each frame. Off-screen sprites are dropped, so a sprite never
@@ -281,11 +328,74 @@ static u8 ball_kind(u8 id)
     if (id <= BALL_LAST_YELLOW) return 2;
     return 3;
 }
-static u16 ball_tile(u8 id) { return numbered ? (u16)(1 + id) : BT_BALL(ball_kind(id)); }
-static u16 shrink_tile(u8 id, u8 st) { return numbered ? (u16)(17 + id * 3 + st) : BT_SHRINK(ball_kind(id), st); }
+/* cut-throat: each group is one colour, red 1-5, yellow 6-10, blue 11-15 (the numbered set's solid 3, 1, 2),
+   so the three groups read at a glance */
+static bool group_colours;
+static u8 shown_ball(u8 id)
+{
+    static const u8 group_ball[3] = { 3, 1, 2 };
+    return group_colours && id != BALL_CUE ? group_ball[(id - 1) / 5] : id;
+}
+static u16 ball_tile(u8 id) { return numbered ? (u16)(1 + shown_ball(id)) : BT_BALL(ball_kind(id)); }
+static u16 shrink_tile(u8 id, u8 st) { return numbered ? (u16)(17 + shown_ball(id) * 3 + st) : BT_SHRINK(ball_kind(id), st); }
 
 #define ATTR_BALL(t) TILE_ATTR_FULL(PAL1, TRUE, FALSE, FALSE, tile_balls + (t))
 #define ATTR_FX(t)   TILE_ATTR_FULL(PAL3, TRUE, FALSE, FALSE, tile_fx + (t))
+
+/* Rolling stripes (numbered set, balls shown as 9-15). Each ball id has its own VRAM tile (tile_roll + id),
+ * rewritten from ts_balls_roll (tools/gen_gfx.py gen_balls_roll) when its frame changes: 4 travel axes x 16
+ * phases of one turn. The phase follows the ball's roll vector (rx, ry), not its velocity, so it is tied to
+ * the distance rolled and a screw shot's back spin turns the stripe backwards while the ball slides.
+ * Display only: nothing here feeds back into the physics, rules or link play. */
+#define ROLL_AXES    4
+#define ROLL_PHASES  16
+#define ROLL_MAX_ADV (3 * (65536 / ROLL_PHASES))   /* at most 3 phases a frame: faster just spins at full rate */
+static u16 tile_roll;
+static u8  roll_axis[NUM_BALLS];                    /* 0 along x, 1 down-right, 2 along y, 3 down-left */
+static u16 roll_phase[NUM_BALLS];                   /* 65536 = one turn */
+static u16 roll_shown[NUM_BALLS];                   /* ts_balls_roll tile in VRAM, 0xFFFF = none yet */
+static u32 roll_frame;                              /* table.frame when last advanced */
+
+static inline s32 roll_abs(s32 v) { return v < 0 ? -v : v; }
+static bool rolls(u8 id) { return numbered && shown_ball(id) >= 9; }
+static void roll_reset(u8 id) { roll_axis[id] = 2; roll_phase[id] = 0; }   /* axis 2 phase 0 = the racked look */
+static u16 ball_attr(u8 id)
+{
+    return rolls(id) ? TILE_ATTR_FULL(PAL1, TRUE, FALSE, FALSE, tile_roll + id) : ATTR_BALL(ball_tile(id));
+}
+
+static void roll_update(void)
+{
+    u32 steps = table.frame - roll_frame;           /* physics steps since last time: 0 while paused/aiming */
+    roll_frame = table.frame;
+    if (steps > 4) steps = 1;                       /* a new table (frame reset) or a jump */
+    for (u8 id = 1; id < NUM_BALLS; id++) {
+        if (!rolls(id) || table.balls[id].state != BALL_ON_TABLE) continue;
+        if (steps) {
+            s32 rx = table.balls[id].rx >> 8, ry = table.balls[id].ry >> 8;   /* 1/256 px per step */
+            if (rx || ry) {
+                s32 d[ROLL_AXES];
+                d[0] = rx; d[2] = ry;
+                d[1] = ((rx + ry) * 181) >> 8;      /* x 0.7071 */
+                d[3] = ((ry - rx) * 181) >> 8;
+                u8 a = roll_axis[id], best = a;
+                for (u8 k = 0; k < ROLL_AXES; k++) if (roll_abs(d[k]) > roll_abs(d[best])) best = k;
+                if (best != a && roll_abs(d[best]) * 4 > roll_abs(d[a]) * 5) a = best;   /* hysteresis */
+                roll_axis[id] = a;
+                /* one turn = 2 pi x BALL_R = 20.62 px = 5279 / 256 px; 65536 / 5279 = 12.41 = 3178 / 256 */
+                s32 adv = ((d[a] * 3178) >> 8) * (s32)steps;
+                if (adv > ROLL_MAX_ADV) adv = ROLL_MAX_ADV;
+                if (adv < -ROLL_MAX_ADV) adv = -ROLL_MAX_ADV;
+                roll_phase[id] = (u16)(roll_phase[id] + adv);
+            }
+        }
+        u16 t = (u16)(((shown_ball(id) - 9) * ROLL_AXES + roll_axis[id]) * ROLL_PHASES + (roll_phase[id] >> 12));
+        if (t != roll_shown[id]) {
+            VDP_loadTileData(ts_balls_roll.tiles + (u32)t * 8, tile_roll + id, 1, DMA_QUEUE);
+            roll_shown[id] = t;
+        }
+    }
+}
 
 /* pocket centres in table pixels (must match POCKETS in tools/gen_gfx.py) */
 static const s16 pocket_xy[6][2] = { {-1,-1}, {257,-1}, {-1,129}, {257,129}, {128,-5}, {128,133} };
@@ -308,24 +418,27 @@ static void start_pot_anim(u8 id, s16 sx, s16 sy)
 
 /* ---- aim guide: where the cue ball would first touch a ball or cushion along the aim line ----
  * Everything in 1/64 pixel units and plain 32-bit integers (no 16.16 squares, which overflow). */
+#define GUIDE_CURVE_CHORDS 8        /* a curled shot's sliding part, drawn and tested as 8 straight chords */
 typedef struct {
     bool show;
     s16 cx, cy;            /* cue ball centre, screen pixels */
-    s32 ux, uy;            /* unit direction, Q14 */
-    s32 len;               /* guide length, 1/64 px */
+    s32 ux, uy;            /* unit direction of the part that ends at the ghost ball / cushion, Q14 */
+    s32 len;               /* guide length, 1/64 px (straight guide) */
     s8  hit;               /* first object ball hit, -1 none */
     s32 gx, gy;            /* ghost ball centre, 1/64 px table coords */
+    fx  ofx, ofy, fux, fuy;/* start and unit direction (16.16) of that last part, for the cut readout */
+    u8  npts;              /* the path as a polyline, 1/64 px table coords: pts[0] the cue ball, the */
+    s32 pts[GUIDE_CURVE_CHORDS + 2][2];   /* last the ghost ball / cushion stop */
 } guide_t;
 
 static s32 isqrt(u32 v) { return (s32)fx_isqrt32(v); }
 
-static void guide_compute(guide_t *g, fx ux16, fx uy16)
+/* From (cx, cy) (1/64 px) along (ux, uy) (Q14): the distance to the first cushion stop or ball contact,
+ * no further than maxlen; *hit = the ball touched, else -1. */
+static s32 guide_ray(s32 cx, s32 cy, s32 ux, s32 uy, s32 maxlen, s8 *hit)
 {
-    const ball_t *cue = &table.balls[BALL_CUE];
-    const s32 cx = cue->x >> 10, cy = cue->y >> 10;          /* 1/64 px */
-    const s32 ux = ux16 >> 2, uy = uy16 >> 2;               /* Q14 */
     const s32 cr = CUE_R >> 10;
-    s32 best = 0x7FFFFFFF;
+    s32 best = maxlen;
 
     /* cushions: the cue ball's centre stays at least its radius inside the noses */
     if (ux > 0) best = min(best, (((s32)(TABLE_W >> 10) - cr - cx) << 14) / ux);
@@ -334,7 +447,7 @@ static void guide_compute(guide_t *g, fx ux16, fx uy16)
     if (uy < 0) { s32 t = ((cr - cy) << 14) / uy; if (t < best) best = t; }
     if (best < 0) best = 0;
 
-    g->hit = -1;
+    *hit = -1;
     const s32 rs = (CUE_R + BALL_R) >> 10;
     for (int id = 1; id < NUM_BALLS; id++) {
         const ball_t *b = &table.balls[id];
@@ -347,14 +460,101 @@ static void guide_compute(guide_t *g, fx ux16, fx uy16)
         if (p >= rs) continue;
         s32 th = t - isqrt((u32)(rs * rs - p * p));
         if (th < 0) th = 0;
-        if (th < best) { best = th; g->hit = (s8)id; }
+        if (th < best) { best = th; *hit = (s8)id; }
     }
+    return best;
+}
+
+static void guide_compute(guide_t *g, fx ux16, fx uy16)
+{
+    const ball_t *cue = &table.balls[BALL_CUE];
+    const s32 cx = cue->x >> 10, cy = cue->y >> 10;          /* 1/64 px */
+    const s32 ux = ux16 >> 2, uy = uy16 >> 2;               /* Q14 */
+    s32 best = guide_ray(cx, cy, ux, uy, 0x7FFFFFFF, &g->hit);
     g->cx = scr_x(cue->x); g->cy = scr_y(cue->y);
     g->ux = ux; g->uy = uy;
     g->len = best;
     g->gx = cx + ((ux * best) >> 14);
     g->gy = cy + ((uy * best) >> 14);
+    g->ofx = cue->x; g->ofy = cue->y; g->fux = ux16; g->fuy = uy16;
+    g->pts[0][0] = cx; g->pts[0][1] = cy; g->pts[1][0] = g->gx; g->pts[1][1] = g->gy; g->npts = 2;
     g->show = TRUE;
+}
+
+/* A curled shot: the cue ball's path while it slides is a parabola (physics.h, table_shot_curl):
+ * p(t) = p0 + v0 t - SLIDE_DECEL t^2 / 2 s^, with s^ the slip's direction, until the slip has closed at
+ * T = |s| / (3.5 SLIDE_DECEL); then it runs straight on along v0 - 2/7 s. The strike itself is made by
+ * the physics on a scratch ball, so the guide always agrees with the shot. */
+static table_t guide_scratch;
+static void guide_compute_curl(guide_t *g, fx ux16, fx uy16, fx pwr, fx side, fx top, fx el)
+{
+    ball_t *c = &guide_scratch.balls[BALL_CUE];
+    *c = table.balls[BALL_CUE];
+    if (!table_shoot_spin(&guide_scratch, ux16, uy16, pwr, side, top)) { guide_compute(g, ux16, uy16); return; }
+    table_shot_curl(&guide_scratch, el);
+    const fx sx = c->vx - c->rx, sy = c->vy - c->ry, S = fx_len(sx, sy);
+    const fx sxu = fx_div(sx, S), syu = fx_div(sy, S);
+    const fx T = fx_div(S, SLIDE_DECEL * 7 / 2);               /* frames */
+    if (S == 0 || fx_mul(sxu, -uy16) + fx_mul(syu, ux16) == 0) { guide_compute(g, ux16, uy16); return; }
+
+    g->cx = scr_x(c->x); g->cy = scr_y(c->y);
+    s32 px = c->x >> 10, py = c->y >> 10;
+    g->pts[0][0] = px; g->pts[0][1] = py; g->npts = 1;
+    g->hit = -1;
+    for (u8 k = 1; k <= GUIDE_CURVE_CHORDS; k++) {
+        const fx t = T / GUIDE_CURVE_CHORDS * k, h = fx_mul(fx_mul(t, t), SLIDE_DECEL / 2);
+        const s32 nx = (c->x + fx_mul(c->vx, t) - fx_mul(h, sxu)) >> 10;
+        const s32 ny = (c->y + fx_mul(c->vy, t) - fx_mul(h, syu)) >> 10;
+        const s32 dx = nx - px, dy = ny - py, L = isqrt((u32)(dx * dx + dy * dy));
+        if (L == 0) continue;
+        const s32 ux = (dx << 14) / L, uy = (dy << 14) / L;
+        const s32 d = guide_ray(px, py, ux, uy, L, &g->hit);
+        g->ux = ux; g->uy = uy;
+        g->ofx = (fx)px << 10; g->ofy = (fx)py << 10; g->fux = ux << 2; g->fuy = uy << 2;
+        if (d < L) {                                           /* a ball, or a cushion, on this chord */
+            g->gx = px + ((ux * d) >> 14); g->gy = py + ((uy * d) >> 14);
+            g->pts[g->npts][0] = g->gx; g->pts[g->npts][1] = g->gy; g->npts++;
+            g->show = TRUE;
+            return;
+        }
+        px = nx; py = ny;
+        g->pts[g->npts][0] = px; g->pts[g->npts][1] = py; g->npts++;
+    }
+    /* gripped: straight on along v(T) = v0 - 2/7 slip */
+    fx fx_ = c->vx - fx_mul(sx, TWO_SEVENTHS_GUIDE), fy_ = c->vy - fx_mul(sy, TWO_SEVENTHS_GUIDE);
+    fx l = fx_len(fx_, fy_);
+    if (l == 0) { g->gx = px; g->gy = py; g->show = TRUE; return; }
+    fx_ = fx_div(fx_, l); fy_ = fx_div(fy_, l);
+    const s32 ux = fx_ >> 2, uy = fy_ >> 2;
+    const s32 d = guide_ray(px, py, ux, uy, 0x7FFFFFFF, &g->hit);
+    g->ux = ux; g->uy = uy;
+    g->ofx = (fx)px << 10; g->ofy = (fx)py << 10; g->fux = fx_; g->fuy = fy_;
+    g->gx = px + ((ux * d) >> 14); g->gy = py + ((uy * d) >> 14);
+    g->pts[g->npts][0] = g->gx; g->pts[g->npts][1] = g->gy; g->npts++;
+    g->show = TRUE;
+}
+
+/* the human's shot as it would be played: curled when the cue is raised and there is side */
+static void guide_compute_shot(guide_t *g, fx dx, fx dy)
+{
+    if (elev == 0 || spin_x == 0) { guide_compute(g, dx, dy); return; }
+    /* the curl costs a few chords' worth of the straight guide's work: kept until something changes */
+    static guide_t cache;
+    static fx k_dx, k_dy, k_x, k_y;
+    static u16 k_on;
+    static u8 k_pow, k_el;
+    static s8 k_sx, k_sy;
+    u16 on = 0;
+    for (u8 i = 0; i < NUM_BALLS; i++) if (table.balls[i].state == BALL_ON_TABLE) on |= (u16)(1u << i);
+    const ball_t *c = &table.balls[BALL_CUE];
+    if (!(cache.show && k_dx == dx && k_dy == dy && k_x == c->x && k_y == c->y && k_on == on && k_pow == power &&
+          k_el == elev && k_sx == spin_x && k_sy == spin_y)) {
+        fx side, top;
+        spin_strike(&side, &top);
+        guide_compute_curl(&cache, dx, dy, (fx)(FX_ONE / POWER_STEPS) * power, side, top, elev_fx(elev));
+        k_dx = dx; k_dy = dy; k_x = c->x; k_y = c->y; k_on = on; k_pow = power; k_el = elev; k_sx = spin_x; k_sy = spin_y;
+    }
+    *g = cache;
 }
 
 static void guide_draw_front(const guide_t *g, bool fine)
@@ -392,12 +592,13 @@ static void guide_draw_front(const guide_t *g, bool fine)
 /* Cut angle and ball overlap for the human's aim, from the exact 16.16 geometry (the guide works in
  * 1/64 px, too coarse for a 0.01 degree readout): s = offset of the object ball's centre from the aim line
  * / (sum of the radii); cut = asin(s); overlap = 1 - s. */
-static void aim_readout(const guide_t *g, fx ux, fx uy)
+static void aim_readout(const guide_t *g)
 {
     read_cut = NO_CUT; read_ovl = 0; read_side = ' ';
     if (!g->show || g->hit < 0) return;
-    const ball_t *cue = &table.balls[BALL_CUE], *b = &table.balls[(u8)g->hit];
-    fx wx = b->x - cue->x, wy = b->y - cue->y;
+    const ball_t *b = &table.balls[(u8)g->hit];
+    const fx ux = g->fux, uy = g->fuy;                       /* the approach: the curve's last chord */
+    fx wx = b->x - g->ofx, wy = b->y - g->ofy;
     fx p = fx_mul(ux, wy) - fx_mul(uy, wx);                  /* > 0: object ball right of the line */
     fx ap = p < 0 ? -p : p;
     fx sn = fx_div(ap, CUE_R + BALL_R);
@@ -409,18 +610,36 @@ static void aim_readout(const guide_t *g, fx ux, fx uy)
 
 static void guide_draw_dots(const guide_t *g)
 {
-    if (!g->show) return;
-    s32 len_px = g->len >> 6;
+    if (!g->show || g->npts < 2) return;
+    /* total length, and the dot spacing that keeps within the sprite budget */
+    s32 seg_len[GUIDE_CURVE_CHORDS + 1], total = 0;
+    for (u8 i = 0; i + 1 < g->npts; i++) {
+        s32 dx = g->pts[i + 1][0] - g->pts[i][0], dy = g->pts[i + 1][1] - g->pts[i][1];
+        seg_len[i] = (g->npts == 2) ? g->len : isqrt((u32)(dx * dx + dy * dy));   /* straight: exact */
+        total += seg_len[i];
+    }
     s32 ay = g->uy < 0 ? -g->uy : g->uy;
     s32 cap = (ay < 4096) ? GUIDE_FLAT_DOTS : GUIDE_MAX_DOTS;    /* |sin| < 0.25 */
-    s32 sp = GUIDE_SPACING;
-    if (len_px / sp > cap) sp = len_px / cap;
-    s16 cx = TABLE_LEFT + (s16)(((s32)(table.balls[BALL_CUE].x >> 10) + 32) >> 6);
-    s16 cy = TABLE_TOP + (s16)(((s32)(table.balls[BALL_CUE].y >> 10) + 32) >> 6);
-    for (s32 d = sp; d < len_px - 3; d += sp) {
-        s16 x = cx + (s16)((g->ux * d + 8192) >> 14);
-        s16 y = cy + (s16)((g->uy * d + 8192) >> 14);
-        spr_add(x - 4, y - 4, ATTR_FX(FT_DOT));
+    s32 sp = GUIDE_SPACING << 6;                                 /* 1/64 px */
+    if ((total >> 6) / GUIDE_SPACING > cap) sp = total / cap;
+    s32 d = sp;                                                  /* along the whole path */
+    s32 start = 0;
+    for (u8 i = 0; i + 1 < g->npts; i++) {
+        const s32 L = seg_len[i];
+        const s32 stop = (i + 2 == g->npts) ? L - (3 << 6) : L;  /* not on top of the ghost ball */
+        if (L > 0) {
+            s32 ux = g->ux, uy = g->uy;                           /* the straight guide's own direction */
+            if (g->npts > 2) {
+                ux = ((g->pts[i + 1][0] - g->pts[i][0]) << 14) / L;
+                uy = ((g->pts[i + 1][1] - g->pts[i][1]) << 14) / L;
+            }
+            for (; d - start < stop; d += sp) {
+                s32 f = (d - start) >> 6;                         /* px along this part */
+                s32 x = g->pts[i][0] + ((ux * f) >> 8), y = g->pts[i][1] + ((uy * f) >> 8);
+                spr_add(TABLE_LEFT + (s16)((x + 32) >> 6) - 4, TABLE_TOP + (s16)((y + 32) >> 6) - 4, ATTR_FX(FT_DOT));
+            }
+        }
+        start += L;
     }
 }
 
@@ -447,6 +666,161 @@ static s8 suggest_pocket(int id, const guide_t *g)
     return best;
 }
 
+static int8_t seat_save(int p);                    /* (further down) */
+
+/* ------------------------------------------------------------------ reward items on the table screen
+ * (src/items.h): a table colour or skin and a carpet recolour PAL0 and put their own tiles on some of the
+ * table picture's cells. The cells are remembered so that redrawing part of the picture (the pause panel
+ * closing, the mini games) puts them back: table_bg() instead of drawing img_table straight. */
+#define LOOK_TILES 112                       /* VRAM for a skin's and a carpet's tiles together */
+#define LOOK_CELLS 192
+static u16 tile_look, look_used;
+static u16 lk_cell[LOOK_CELLS], lk_attr[LOOK_CELLS], lk_n;
+static u8 look_buf[ITEM_DATA_MAX];
+static u32 look_tile[8];                     /* one tile, word-aligned for the VDP copy */
+static u8 cue_item;                          /* the item in tile_cue now (0 = the game's own) */
+static u16 tile_cue;                         /* the fine-aim cue's tiles (below) */
+
+static void table_bg(u16 x, u16 y, u16 w, u16 h)
+{
+    VDP_setTileMapEx(BG_A, img_table.tilemap, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, tile_table), x, y, x, y, w, h, CPU);
+    for (u16 k = 0; k < lk_n; k++) {
+        const u16 cx = lk_cell[k] % 40, cy = lk_cell[k] / 40;
+        if (cx >= x && cx < x + w && cy >= y && cy < y + h) VDP_setTileMapXY(BG_A, lk_attr[k], cx, cy);
+    }
+}
+
+static void load_tile_bytes(const u8 *p, u16 vram)      /* 32 bytes from anywhere (odd addresses too) */
+{
+    u8 *d = (u8 *)look_tile;
+    for (u8 i = 0; i < 32; i++) d[i] = p[i];
+    VDP_loadTileData(look_tile, vram, 1, CPU);
+}
+
+/* a TABLE / SKIN / CARPET patch (items.h): colours, tiles, cells */
+static void look_apply(u8 id)
+{
+    if (!id || !items_read(id, look_buf, sizeof look_buf)) return;
+    const item_t *it = items_get(id);
+    const u8 *p = look_buf, *e = look_buf + it->len;
+    if (it->type == IT_CUE || p[0] != ITEM_ART_VERSION) return;   /* made for other table art: left out */
+    const u8 ncol = p[1]; p += 2;
+    if (p + ncol * 3 > e) return;
+    for (u8 k = 0; k < ncol; k++, p += 3) if (p[0] < 16) PAL_setColor(p[0], (u16)(p[1] << 8 | p[2]));
+    const u8 nt = *p++;
+    if (p + nt * 32 + 2 > e || look_used + nt > LOOK_TILES) return;
+    const u16 base = tile_look + look_used;
+    for (u8 t = 0; t < nt; t++, p += 32) load_tile_bytes(p, base + t);
+    look_used += nt;
+    const u16 nc = (u16)(p[0] << 8 | p[1]); p += 2;
+    for (u16 k = 0; k < nc && p + 3 <= e; k++, p += 3) {
+        const u16 cell = (u16)(p[0] << 8 | p[1]);
+        if (cell >= 40 * 28 || p[2] >= nt || lk_n >= LOOK_CELLS) continue;
+        lk_cell[lk_n] = cell; lk_attr[lk_n] = TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, base + p[2]);
+        VDP_setTileMapXY(BG_A, lk_attr[lk_n], cell % 40, cell / 40);
+        lk_n++;
+    }
+}
+
+static u8 random_owned(u8 type, u8 slot)          /* the demo: any of the master's items of a kind, or none */
+{
+    u8 ids[ITEM_MAX + 1], n = 0;
+    ids[n++] = 0;
+    for (int k = 0; k < items_count(); k++) {
+        const item_t *it = items_at(k);
+        const bool kind = type == IT_TABLE ? (it->type == IT_TABLE || it->type == IT_SKIN) : it->type == type;
+        if (kind && slot < 16 && ((it->owners >> slot) & 1)) ids[n++] = it->id;
+    }
+    demo_rng = demo_rng * 1103515245u + 12345u;
+    return ids[(demo_rng >> 16) % n];
+}
+
+/* the table and the carpet: the first seat with a save of ours chooses (the demo: the master's, at random) */
+static void looks_apply(void)
+{
+    lk_n = 0; look_used = 0;
+    if (!items_ok()) return;
+    u8 tab = 0, car = 0;
+    if (demo) {
+        if (save.master < NUM_PROFILES && save.prof[save.master].used) {
+            tab = random_owned(IT_TABLE, save.master); car = random_owned(IT_CARPET, save.master);
+        }
+    } else {
+        for (int p = 0; p < game_seats(&game); p++) {
+            const int8_t sv = seat_save(p);
+            if (sv >= 0) { tab = save.prof[sv].it_table; car = save.prof[sv].it_carpet; break; }
+        }
+    }
+    look_apply(tab);
+    look_apply(car);
+}
+
+/* the cue of the player about to shoot: theirs, or the game's own */
+static void cue_use(u8 id)
+{
+    if (id == cue_item) return;
+    const item_t *it = id ? items_get(id) : 0;
+    if (it && it->type == IT_CUE && it->len == 27 * 32 && items_read(id, look_buf, sizeof look_buf)) {
+        for (u8 t = 0; t < 27; t++) load_tile_bytes(look_buf + t * 32, tile_cue + t);
+    } else { VDP_loadTileSet(&ts_cue, tile_cue, CPU); id = 0; }
+    cue_item = id;
+}
+
+/* ------------------------------------------------------------------ the cue stick (fine aim)
+ * res/cue.png (tools/gen_cue.py): 3 pieces (tip, shaft, butt) x 9 angles over a quarter turn, in the HUD
+ * palette; flips give the other quarters. 8 pieces laid along the aim line behind the cue ball make the
+ * stick. It slides in from off screen when fine aim starts, draws back with the power, slides away again
+ * when B leaves fine aim, and on a shot jabs into the ball and then slides away. Not in the mini games. */
+#define CUE_GONE   200             /* px back from its resting place: off screen, not drawn */
+#define CUE_SLIDE  18              /* px a frame, sliding in or out */
+#define CUE_PIECES 8
+#define CUE_JAB    3               /* frames of the strike */
+static s16 cue_out = CUE_GONE;     /* how far back from its resting place the cue is drawn */
+static fx cue_ux = -FX_ONE, cue_uy; /* from the cue ball towards the butt */
+static fx cue_bx, cue_by;          /* the cue ball when it was last aimed at */
+static s16 cue_pull;               /* the draw-back for the power, px */
+static u8 cue_strike;              /* frames left of the strike after a shot */
+
+static void draw_cue(bool want)
+{
+    if (want && cue_out >= CUE_GONE && !cue_strike) {          /* about to slide in: the shooter's own cue */
+        const int8_t sv = seat_save(game_current(&game));
+        cue_use(sv >= 0 ? save.prof[sv].it_cue : 0);
+    }
+    if (want) {
+        fx dx, dy;
+        aim16_dir(aim16, &dx, &dy);
+        cue_ux = -dx; cue_uy = -dy;
+        cue_bx = table.balls[BALL_CUE].x; cue_by = table.balls[BALL_CUE].y;
+        cue_pull = (s16)(2 + power * 16 / POWER_STEPS);
+    }
+    s16 gap;                                             /* px from the ball's centre to the tip */
+    if (cue_strike) {                                    /* the jab: the tip goes into the ball */
+        cue_strike--;
+        gap = (s16)(4 + (cue_pull * cue_strike) / CUE_JAB);
+        if (!cue_strike) cue_out = 0;                    /* ...then it slides away */
+    } else {
+        if (want) { if (cue_out > 0) cue_out = (s16)(cue_out > CUE_SLIDE ? cue_out - CUE_SLIDE : 0); }
+        else if (cue_out < CUE_GONE) cue_out = (s16)(cue_out + CUE_SLIDE > CUE_GONE ? CUE_GONE : cue_out + CUE_SLIDE);
+        if (cue_out >= CUE_GONE) return;
+        gap = (s16)(4 + cue_pull + cue_out);
+    }
+    const fx ax = fx_abs(cue_ux), ay = fx_abs(cue_uy);
+    const u16 q = aim16_from_vector(ax, ay);             /* 0..AIM16_TURN/4 */
+    u16 k = (u16)(((u32)q * 8 + AIM16_TURN / 8) / (AIM16_TURN / 4));
+    if (k > 8) k = 8;
+    const bool hf = cue_ux < 0, vf = cue_uy < 0;
+    const fx major = ax > ay ? ax : ay;
+    const fx step = major > FX_ONE / 4 ? fx_div(FX_FROM_INT(8), major) : FX_FROM_INT(8);   /* px along the line a piece */
+    for (u8 i = 0; i < CUE_PIECES; i++) {
+        const fx t = FX_FROM_INT(gap) + step * i + step / 2;
+        const s16 x = scr_x(cue_bx + fx_mul(cue_ux, t)), y = scr_y(cue_by + fx_mul(cue_uy, t));
+        if (x < -8 || x > 328 || y < -8 || y > 232) continue;
+        const u8 piece = i == 0 ? 0 : i < 5 ? 1 : 2;
+        spr_add(x - 4, y - 4, TILE_ATTR_FULL(PAL2, TRUE, vf, hf, tile_cue + piece * 9 + k));
+    }
+}
+
 static void draw_sprites(void)
 {
     const bool playing = (app == APP_PLAY);
@@ -459,31 +833,41 @@ static void draw_sprites(void)
     read_cut = NO_CUT;
 
     spr_n = 0;
+    if (pm_page != PM_NONE) { spr_end(); return; }   /* the music pages' big panel: no balls drawn over it */
 
     /* HUD: strike point on the spin indicator (front-most) */
-    if (playing && phase == PHASE_AIM && !cpu_to_play()) {
-        s16 bx = 22 * 8 + 8, by = HUD_BAR * 8 + 8;            /* centre of the 16x16 indicator */
+    if (playing && shown_human_aim()) {
+        s16 bx = HUD_SPIN_X * 8 + 8, by = HUD_BAR * 8 + 8;    /* centre of the 16x16 indicator */
         fx side, top;                                         /* the dot sits where the cue strikes: the */
         spin_strike(&side, &top);                             /* miscue circle (0.5 R) is 6 px out        */
         spr_add(bx - 4 + (s16)((side * 12 + 0x8000) >> 16), by - 4 - (s16)((top * 12 + 0x8000) >> 16), ATTR_BALL(BT_SPINDOT));
     }
+    /* the cue stick: over the balls, in fine aim (and its strike and slide away after a shot) */
+    draw_cue(playing && phase == PHASE_AIM && fine_aim && shown_human_aim() && table.balls[BALL_CUE].state == BALL_ON_TABLE);
 
     /* aim guide geometry (human aiming, or the CPU showing its chosen shot) */
     guide_hit = -1;
     if (playing && phase == PHASE_AIM && table.balls[BALL_CUE].state == BALL_ON_TABLE) {
-        if (!cpu_to_play()) {
+        if (shown_human_aim()) {
+            fx dx, dy;
+            aim16_dir(aim16, &dx, &dy);
+            guide_compute_shot(&guide, dx, dy);
+            aim_readout(&guide);
+            guide_hit = guide.hit;
+        } else if (watching_turn() && remote_kind == RW_CPU_AIM) {   /* the other console's CPU, its shot chosen */
             fx dx, dy;
             aim16_dir(aim16, &dx, &dy);
             guide_compute(&guide, dx, dy);
-            aim_readout(&guide, dx, dy);
-            guide_hit = guide.hit;
-        } else if (cpu_state == CPU_WAIT) {
+        } else if (cpu_to_play() && cpu_state == CPU_WAIT) {
             fx l = fx_len(cpu_shot.dx, cpu_shot.dy);
             if (l > 0) guide_compute(&guide, fx_div(cpu_shot.dx, l), fx_div(cpu_shot.dy, l));
         }
     }
 
     /* balls */
+    for (u8 id = 0; id < NUM_BALLS; id++)
+        if (!prev_on[id] && table.balls[id].state == BALL_ON_TABLE) roll_reset(id);   /* racked or respotted */
+    roll_update();
     for (u8 id = 0; id < NUM_BALLS; id++) {
         const ball_t *b = &table.balls[id];
         on[id] = (b->state == BALL_ON_TABLE);
@@ -493,7 +877,7 @@ static void draw_sprites(void)
             prev_on[id] = 1;
             pot_x0[id] = sx[id]; pot_y0[id] = sy[id];
             if (id == BALL_CUE && placing) on[id] = FALSE;     /* drawn at the cursor below instead */
-            else spr_add(sx[id] - 4, sy[id] - 4, ATTR_BALL(ball_tile(id)));
+            else spr_add(sx[id] - 4, sy[id] - 4, ball_attr(id));
         } else {
             if (prev_on[id]) { prev_on[id] = 0; if (playing) start_pot_anim(id, pot_x0[id], pot_y0[id]); }
             if (pot_anim[id]) {
@@ -502,8 +886,7 @@ static void draw_sprites(void)
                 s16 px = x0 + (pot_x1[id] - x0) * f / POT_FRAMES;
                 s16 py = y0 + (pot_y1[id] - y0) * f / POT_FRAMES;
                 u8 st = f < 3 ? 0xFF : (f < 6 ? 0 : (f < 9 ? 1 : 2));
-                u16 t = (st == 0xFF) ? ball_tile(id) : shrink_tile(id, st);
-                spr_add(px - 4, py - 4, ATTR_BALL(t));
+                spr_add(px - 4, py - 4, st == 0xFF ? ball_attr(id) : ATTR_BALL(shrink_tile(id, st)));
                 pot_anim[id]--;
             }
         }
@@ -512,22 +895,24 @@ static void draw_sprites(void)
     if (placing) {
         sx[BALL_CUE] = scr_x(cur_x); sy[BALL_CUE] = scr_y(cur_y);
         on[BALL_CUE] = TRUE;
-        bool blink = !cpu_to_play() && !placement_ok() && (anim_tick & 8);
+        bool blink = !cpu_to_play() && !watching_turn() && !placement_ok() && (anim_tick & 8);
         if (!blink) spr_add(sx[BALL_CUE] - 4, sy[BALL_CUE] - 4, ATTR_BALL(ball_tile(0)));
     }
-    if (placing && !cpu_to_play() && !placement_ok())
+    if (placing && !cpu_to_play() && !watching_turn() && !placement_ok())
         spr_add(sx[BALL_CUE] - 4, sy[BALL_CUE] - 4, ATTR_FX(FT_BADRING));
 
     /* call shot: the obvious pocket for the called ball, and the call shown as the ball blinking there */
     if (playing && phase == PHASE_AIM && game_needs_call(&game) && !game_deciding(&game)) {
-        int call = cpu_to_play() ? (cpu_state == CPU_WAIT ? cpu_target(&cpu) : -1) : (focus_id > 0 ? focus_id : guide_hit);
+        int call = cpu_to_play() ? (cpu_state == CPU_WAIT ? cpu_target(&cpu) : -1) :
+                   watching_turn() ? remote_call : (focus_id > 0 ? focus_id : guide_hit);
         auto_pocket = call > 0 ? suggest_pocket(call, &guide) : -1;
-        s8 cp = cpu_to_play() ? (cpu_target_pocket(&cpu) >= 0 ? (s8)cpu_target_pocket(&cpu) : auto_pocket) : called_pocket();
+        s8 cp = cpu_to_play() ? (cpu_target_pocket(&cpu) >= 0 ? (s8)cpu_target_pocket(&cpu) : auto_pocket) :
+                watching_turn() ? remote_pocket : called_pocket();
         if (call > 0 && cp >= 0 && (anim_tick & 16))
             spr_add(TABLE_LEFT + pocket_xy[(u8)cp][0] - 4, TABLE_TOP + pocket_xy[(u8)cp][1] - 4, ATTR_BALL(ball_tile((u8)call)));
     }
 
-    guide_draw_front(&guide, fine_aim && !cpu_to_play());
+    guide_draw_front(&guide, fine_aim && shown_human_aim());
     guide_draw_dots(&guide);
 
     /* shadows last: operator pixels must sit behind every ball */
@@ -630,6 +1015,7 @@ typedef struct {
     u8 app, quit, power;
     s8 focus_id;
     u8 fine;                                     /* the help line depends on it */
+    u8 elev, held;                               /* cue angle; B / C held (help line) */
     u8 moving;
     s8 callp;
     u8 choose;
@@ -651,8 +1037,9 @@ static bool hud_unchanged(void)
     if (game_phase(&game) == PHASE_AIM) { k.cue_x = table.balls[BALL_CUE].x; k.cue_y = table.balls[BALL_CUE].y; }
     for (u16 i = 0; i < NUM_BALLS; i++) if (table.balls[i].state == BALL_ON_TABLE) k.onmask |= (u16)(1u << i);
     k.msg_serial = msg_serial; k.hud_serial = hud_serial;
-    k.app = (u8)app; k.quit = (u8)(paused | (pause_confirm << 1) | (pause_row << 2)); k.power = power; k.focus_id = focus_id;
+    k.app = (u8)app; k.quit = (u8)(paused | (pause_confirm << 1) | (pause_row << 2) | (pm_page << 4)); k.power = power; k.focus_id = focus_id;
     k.fine = fine_aim;
+    k.elev = shown_human_aim() ? elev : 0; k.held = held_bc;
     k.moving = game_phase(&game) == PHASE_MOVING;
     k.callp = called_pocket();
     k.choose = (u8)(game_choosing(&game) ? 0x80 | choose_sel : 0);
@@ -670,29 +1057,47 @@ static bool hud_unchanged(void)
 
 /* The aim readouts change on every nudge, so they have their own check and redraw only their row
  * (a full HUD pass every frame cost the fine-aim mode half its frame rate). */
+static bool prompt_narrow;            /* draw_hud: the prompt row's right part is OVL's (aiming) */
 static void draw_readouts(void)
 {
     static u16 last_aim = 0xFFFF, last_cut, last_serial;
     static u8 last_ovl, last_flags;
-    const bool aiming = app == APP_PLAY && (game_phase(&game) == PHASE_AIM) && !cpu_to_play();
-    const u8 flags = (u8)(aiming | (fine_aim << 1) | (read_side == 'L' ? 4 : read_side == 'R' ? 8 : 0));
+    const bool aiming = app == APP_PLAY && shown_human_aim();
+    const u8 flags = (u8)(aiming | (fine_aim << 1) | (read_side == 'L' ? 4 : read_side == 'R' ? 8 : 0) | (prompt_narrow << 4));
     if (aim16 == last_aim && read_cut == last_cut && read_ovl == last_ovl && flags == last_flags && hud_serial == last_serial) return;
     last_aim = aim16; last_cut = read_cut; last_ovl = read_ovl; last_flags = flags; last_serial = hud_serial;
     char buf[41];
     /* second HUD row: the calibrated aim index. AIM: the aim direction in degrees (0 = towards the rack,
      * clockwise on screen) to 0.01; CUT: the cut angle on the first object ball and which way it goes;
      * OVL: how much of the object ball the cue ball covers at contact (100% full ball, 50% half ball). */
+    /* labels in PAL0 (colour 15: the panels' trim colour), values in white. AIM bottom left; CUT and
+     * OVL on the right of the AIM and prompt rows. OVL shares the prompt row: it is only written while
+     * aiming, when draw_hud keeps the prompt to the left of it (otherwise the prompt owns the whole row). */
+    const bool cut = aiming && read_cut != NO_CUT;
     buf[0] = 0;
-    if (aiming) { u16 cd = aim16_centideg(aim16); snprintf(buf, sizeof(buf), "AIM %u.%c%c", cd / 100, '0' + (cd / 10) % 10, '0' + cd % 10); }
-    hud_text(1, HUD_BAR + 1, 10, buf, PAL2);
+    if (aiming) { u16 cd = aim16_centideg(aim16); snprintf(buf, sizeof(buf), "%u.%c%c", cd / 100, '0' + (cd / 10) % 10, '0' + cd % 10); }
+    hud_text(1, HUD_BAR + 1, 4, aiming ? "AIM" : "", PAL0);
+    hud_text(5, HUD_BAR + 1, 6, buf, PAL2);
     buf[0] = 0;
-    if (aiming && read_cut != NO_CUT)
-        snprintf(buf, sizeof(buf), "CUT%3u.%c%c%c", read_cut / 100, '0' + (read_cut / 10) % 10, '0' + read_cut % 10, read_side);
-    hud_text(12, HUD_BAR + 1, 10, buf, PAL2);
-    buf[0] = 0;
-    if (aiming && read_cut != NO_CUT) snprintf(buf, sizeof(buf), "OVL%3u%%", read_ovl);
-    hud_text(26, HUD_BAR + 1, 7, buf, PAL2);
-    hud_text(34, HUD_BAR + 1, 4, (aiming && fine_aim) ? "FINE" : "", PAL3);
+    if (cut) snprintf(buf, sizeof(buf), "%u.%c%c%c", read_cut / 100, '0' + (read_cut / 10) % 10, '0' + read_cut % 10, read_side);
+    hud_text(26, HUD_BAR + 1, 4, cut ? "CUT" : "", PAL0);
+    hud_text(30, HUD_BAR + 1, 7, buf, PAL2);
+    if (prompt_narrow) {
+        buf[0] = 0;
+        if (cut) snprintf(buf, sizeof(buf), "%u%%", read_ovl);
+        hud_text(26, HUD_HELP, 4, cut ? "OVL" : "", PAL0);
+        hud_text(30, HUD_HELP, 5, buf, PAL2);
+    }
+}
+
+/* Once a frame in play: PAL3's colour 15 - the HUD's highlight text (the player at the table, FINE, the cue
+ * angle, the pause menu's selection) - glows amber -> gold -> white-hot and back, as the title's important
+ * lines do. Sprites only use PAL3 colour 15 as the shadow operator, whose colour value is never shown. */
+static void hud_glow(void)
+{
+    if (anim_tick & 1) return;
+    static const u16 glow[8] = { 0x004E, 0x006E, 0x028E, 0x02AE, 0x04CE, 0x08EE, 0x04CE, 0x02AE };
+    PAL_setColors(3 * 16 + 15, &glow[(anim_tick >> 3) & 7], 1, DMA_QUEUE);
 }
 
 static void draw_hud(void)
@@ -708,8 +1113,8 @@ static void draw_hud(void)
 
     /* bottom: power bar, spin indicator, target */
     const phase_t ph = game_phase(&game);
-    const bool aiming = (ph == PHASE_AIM) && !cpu_to_play();
-    hud_text(1, HUD_BAR, 6, aiming ? "POWER" : "", PAL2);
+    const bool aiming = shown_human_aim();
+    hud_text(1, HUD_BAR, 6, aiming ? "POWER" : "", PAL0);
     for (u16 k = 0; k < 8; k++) {                         /* 64 px, one per power step */
         u16 attr = BLANK_ATTR;
         s16 w = (s16)power - (s16)(k * 8);
@@ -717,18 +1122,23 @@ static void draw_hud(void)
         if (aiming) attr = TILE_ATTR_FULL(PAL2, TRUE, FALSE, FALSE, tile_hud + (w > 0 ? HT_PART(k, w) : HT_EMPTY_END(k)));
         hud_tile(7 + k, HUD_BAR, attr);
     }
-    hud_text(17, HUD_BAR, 5, aiming ? "SPIN" : "", PAL2);
+    /* the spin ball (the strike-point dot is a sprite), then the cue-lift picture: the cue drawn at the
+     * current cue angle (curl), level when it is down */
     for (u16 k = 0; k < 4; k++) {
         u16 attr = aiming ? TILE_ATTR_FULL(PAL1, TRUE, FALSE, FALSE, tile_balls + BT_BIGCUE + k) : BLANK_ATTR;
-        hud_tile(22 + (k & 1), HUD_BAR + (k >> 1), attr);
+        hud_tile(HUD_SPIN_X + (k & 1), HUD_BAR + (k >> 1), attr);
+    }
+    for (u16 k = 0; k < 8; k++) {
+        u16 attr = aiming ? TILE_ATTR_FULL(PAL2, TRUE, FALSE, FALSE, tile_hud + HT_CUE(elev > CURL_LEVELS ? CURL_LEVELS : elev, k)) : BLANK_ATTR;
+        hud_tile(HUD_CUE_X + (k & 3), HUD_BAR + (k >> 2), attr);
     }
     /* bottom right: the called ball (10-ball, 14.1), the ball on (rotation games), or BALL n/m */
     buf[0] = 0;
     int icon = -1;
     if (aiming && game_needs_call(&game)) {
         static const char *const pk[6] = { "TL", "TR", "BL", "BR", "TM", "BM" };
-        int call = focus_id > 0 ? focus_id : guide_hit;
-        int cp = called_pocket();
+        int call = watching_turn() ? remote_call : focus_id > 0 ? focus_id : guide_hit;
+        int cp = watching_turn() ? remote_pocket : called_pocket();
         if (call > 0 && cp >= 0) { snprintf(buf, sizeof(buf), "CALL %d > %s", call, pk[cp]); icon = call; }
         else if (call > 0) { snprintf(buf, sizeof(buf), "CALL %d", call); icon = call; }
         else snprintf(buf, sizeof(buf), "NO BALL CALLED");
@@ -744,19 +1154,39 @@ static void draw_hud(void)
 
 
     const char *help = "";
-    if (demo) help = "   DEMO  -  PRESS ANY BUTTON";
-    else if (paused) help = pause_confirm ? "U/D SELECT  A: OK  B: BACK" : "U/D SELECT  A: OK  START/B: RESUME";
-    else if (ph == PHASE_FRAME_OVER) help = "A: NEXT GAME   C: TITLE";
+    static char demo_help[40];
+    if (demo) { snprintf(demo_help, sizeof demo_help, " DEMO: %s - ANY BUTTON", game_mode_name(game.cfg.mode)); help = demo_help; }
+    else if (paused) help = pm_page != PM_NONE ? "" : pause_confirm ? "U/D SELECT  A: OK  B: BACK" : "U/D SELECT  A: OK  START/B: RESUME";
+    else if (ph == PHASE_FRAME_OVER) help = all_cpu() ? "NEXT GAME IN A MOMENT  A: NOW  C: TITLE" : "A: NEXT GAME   C: TITLE";
+    else if (watching_turn()) {                        /* the other console's player */
+        static char wbuf[40];
+        const int who = actor_seat();
+        if (ph == PHASE_MOVING) help = "";
+        else if (remote_kind == RW_CPU_AIM || remote_kind == RW_CPU_PLACE || (who >= 0 && game_seat_cpu(&game, who))) help = "CPU TO PLAY";
+        else {
+            snprintf(wbuf, sizeof(wbuf), remote_kind == RW_PLACE ? "%s: BALL IN HAND" : remote_kind == RW_AIM ? "%s IS LINING UP" :
+                     "%s TO PLAY", who >= 0 ? names[who] : "");
+            help = wbuf;
+        }
+    }
     else if (cpu_to_play()) help = (ph == PHASE_MOVING) ? "" : "CPU TO PLAY";
     else if (ph == PHASE_PLACE_CUE) help = game_place_anywhere(&game) ? "BALL IN HAND ANYWHERE  PAD: MOVE  A: PLACE" : "BALL IN HAND  PAD: MOVE  A: PLACE";
     else if (game_choosing(&game)) help = "L/R: CHOOSE YOUR GROUP   A: OK";
     else if (game_deciding(&game)) help = "A: PLAY THE TABLE   C: PASS IT BACK";
-    else if (ph == PHASE_AIM && game_push_available(&game)) help = game_needs_call(&game) ? "B+A PUSH-OUT B+C POCKET U/D PWR B+D SPIN"
-                                                                                : "B+A PUSH-OUT  L/R AIM U/D PWR B+D SPIN";
-    else if (ph == PHASE_AIM && game_needs_call(&game) && !fine_aim) help = "L/R AIM U/D PWR C BALL B+C POCKET";
-    else if (ph == PHASE_AIM)
-        help = fine_aim ? "FINE L/R NUDGE C BALL B+D SPIN ST BACK" : "L/R AIM U/D PWR B+D SPIN C BALL ST FINE";
-    hud_text(1, HUD_HELP, 39, help, PAL2);
+    /* Aiming: the full controls live on the pause menu's CONTROLS page. The prompt row's left part shows
+     * FINE AIM (glowing) in fine aim, B+A: PUSH-OUT on a shot where one is allowed, otherwise the way to
+     * that page; OVL (draw_readouts) has the right part. */
+    prompt_narrow = aiming && !paused && !help[0];
+    if (prompt_narrow) {
+        const bool push = game_push_available(&game), six = pad6(shooter_joy);
+        const char *push_t = six ? "Z+A: PUSH-OUT" : "B+A: PUSH-OUT";
+        if (fine_aim) {
+            hud_text(1, HUD_HELP, 9, "FINE AIM", PAL3);
+            hud_text(10, HUD_HELP, HUD_PROMPT_W - 9, push ? push_t : "", PAL2);
+        } else hud_text(1, HUD_HELP, HUD_PROMPT_W, push ? push_t : six ? "MODE: PAUSE + CONTROLS" : "HOLD START: CONTROLS", push ? PAL2 : PAL0);
+        hud_text(HUD_PROMPT_W + 1, HUD_HELP, 1, "", PAL2);
+        hud_text(35, HUD_HELP, 5, "", PAL2);
+    } else hud_text(1, HUD_HELP, 39, help, PAL2);
 }
 
 /* message describing the shot that just finished (from the rules engine's results), and the stats */
@@ -792,9 +1222,16 @@ static void load_graphics(void)
     tile_balls_en = idx; VDP_loadTileSet(&ts_balls, idx, DMA); idx += ts_balls.numTile;
     tile_balls_us = idx; VDP_loadTileSet(&ts_balls_us, idx, DMA); idx += ts_balls_us.numTile;
     numbered = game_numbered(&game);
+    group_colours = game.cfg.mode == GM_CUTTHROAT;
     tile_balls = numbered ? tile_balls_us : tile_balls_en;
     tile_fx = idx;    VDP_loadTileSet(&ts_fx, tile_fx, DMA);   idx += ts_fx.numTile;
     tile_hud = idx;   VDP_loadTileSet(&ts_hud, tile_hud, DMA); idx += ts_hud.numTile;
+    tile_roll = idx;  idx += NUM_BALLS;                        /* filled by roll_update */
+    for (u8 id = 0; id < NUM_BALLS; id++) roll_shown[id] = 0xFFFF;
+    tile_cue = idx;   VDP_loadTileSet(&ts_cue, tile_cue, DMA); idx += ts_cue.numTile;   /* the fine-aim cue */
+    cue_out = CUE_GONE; cue_strike = 0; cue_item = 0;
+    tile_look = idx;  idx += LOOK_TILES;                       /* reward items: a skin's and a carpet's tiles */
+    lk_n = 0; look_used = 0;
     if (idx > TILE_USER_MAX_INDEX) SYS_die("VRAM: too many tiles");
 
     /* shadow/highlight mode: every plane tile is drawn high priority (normal brightness); sprites in
@@ -831,6 +1268,8 @@ static void load_graphics(void)
  * driven from the shooter's pad or pad 1. */
 static u16 seat_joy[GM_MAX_PLAYERS];
 static u8 pad_setup;                   /* 0 one pad, 1 two pads, 2 multitap (for the README/debug) */
+enum { TAP_NONE, TAP_EA4, TAP_TP1, TAP_TP2 };
+static u8 tap_kind;                    /* which multitap, for the pause menu's PLAYERS page */
 
 static void detect_pads(void)
 {
@@ -841,9 +1280,10 @@ static void detect_pads(void)
     if (!netplay) JOY_init();
     const u8 t1 = JOY_getPortType(PORT_1), t2 = netplay ? 0xFF : JOY_getPortType(PORT_2);   /* 0xFF: neither a pad nor a multitap */
     const u16 *tap = NULL;
-    if (t1 == PORT_TYPE_EA4WAYPLAY) { JOY_setSupport(PORT_1, JOY_SUPPORT_EA4WAYPLAY); tap = tap1; }
-    else if (t1 == PORT_TYPE_TEAMPLAYER) { JOY_setSupport(PORT_1, JOY_SUPPORT_TEAMPLAYER); tap = tap1; }
-    else if (t2 == PORT_TYPE_TEAMPLAYER) { JOY_setSupport(PORT_2, JOY_SUPPORT_TEAMPLAYER); tap = tap2; }
+    tap_kind = TAP_NONE;
+    if (t1 == PORT_TYPE_EA4WAYPLAY) { JOY_setSupport(PORT_1, JOY_SUPPORT_EA4WAYPLAY); tap = tap1; tap_kind = TAP_EA4; }
+    else if (t1 == PORT_TYPE_TEAMPLAYER) { JOY_setSupport(PORT_1, JOY_SUPPORT_TEAMPLAYER); tap = tap1; tap_kind = TAP_TP1; }
+    else if (t2 == PORT_TYPE_TEAMPLAYER) { JOY_setSupport(PORT_2, JOY_SUPPORT_TEAMPLAYER); tap = tap2; tap_kind = TAP_TP2; }
     const bool pad2 = (t2 == PORT_TYPE_PAD);
     pad_setup = tap ? 2 : pad2 ? 1 : 0;
     const int n = game_seats(&game);
@@ -860,6 +1300,9 @@ static void detect_pads(void)
 }
 
 static u16 read_joy(u16 j);
+static void pause_draw(void);                      /* the pause menu (further down) */
+static u16 pause_serial;                           /* bumped every time the pause menu opens */
+static u8 pause_items(u8 *it);
 static u16 shooter_joy = JOY_1, pause_joy = JOY_1;  /* the pad in play; the pad that opened the pause */
 static u8 other_held;                              /* Start held on any other player's pad (frames) */
 static bool other_tap;                             /* ... and pressed this frame */
@@ -867,7 +1310,31 @@ static u16 other_who;
 static u16 read_pad(void)
 {
     if (app == APP_SETUP) return read_joy(JOY_1);
-    if (paused) return read_joy(pause_joy) | read_joy(JOY_1);   /* whoever paused, or pad 1 */
+    if (paused) {                                  /* whoever paused, or pad 1 - or anyone else at the table, who takes it */
+        static u16 tk_prev[8];                     /* over with a press (that press only takes over: game_frame */
+        static u16 tk_pause;                       /* swallows it when the pad changes) */
+        if (tk_pause != pause_serial) {            /* a new pause: buttons already held don't count */
+            tk_pause = pause_serial;
+            for (u16 x = 0; x < 8; x++) tk_prev[x] = read_joy(x);
+        }
+        if (pm_page == PM_NONE && !pause_confirm) {
+            for (int i = -1; i < GM_MAX_PLAYERS; i++) {
+                const u16 x = i < 0 ? JOY_1 : seat_joy[i];
+                if (i >= 0 && (i >= game_seats(&game) || game_seat_cpu(&game, i) || (netplay && !net_seat_local(&md_net, i)))) continue;
+                if (x >= 8) continue;
+                const u16 b = read_joy(x), pr = b & ~tk_prev[x];
+                tk_prev[x] = b;
+                if (pr && x != pause_joy && x != JOY_1) {
+                    pause_joy = x;
+                    u8 it[8];                       /* (PI_MAX items, defined further down) */
+                    const u8 n = pause_items(it);
+                    if (pause_row >= n) pause_row = (u8)(n - 1);
+                    pause_draw();
+                }
+            }
+        }
+        return read_joy(pause_joy) | read_joy(JOY_1);
+    }
     const int cur = game_current(&game);
     const u16 j = (cur >= 0 && cur < GM_MAX_PLAYERS && !game_seat_cpu(&game, cur)) ? seat_joy[cur] : JOY_1;
     shooter_joy = j;
@@ -901,12 +1368,21 @@ static u16 read_joy(u16 j)
     if (joy & BUTTON_B)     p |= K_B;
     if (joy & BUTTON_C)     p |= K_C;
     if (joy & BUTTON_START) p |= K_START;
+    if (joy & BUTTON_X)     p |= K_X;                 /* only a 6-button pad ever sets these */
+    if (joy & BUTTON_Y)     p |= K_Y;
+    if (joy & BUTTON_Z)     p |= K_Z;
+    if (joy & BUTTON_MODE)  p |= K_MODE;
     return p;
 }
+
+/* a 6-button pad (SGDK detects it on its own): X / Y / Z / MODE get jobs and C becomes "next ball" */
+static bool pad6(u16 j) { return JOY_getJoypadType(j) == JOY_TYPE_PAD6; }
 
 static void begin_visit(void)
 {
     fine_aim = FALSE;
+    remote_kind = RW_NONE; remote_call = remote_pocket = -1;
+    aim_sent_frames = 0xFF; aim_last_n = 0;
     placement_dirty();
     if (game_phase(&game) == PHASE_PLACE_CUE) cursor_reset();
     auto_aim();
@@ -955,6 +1431,7 @@ static void new_frame(void)
     int8_t sp[GM_MAX_PLAYERS];
     for (int i = 0; i < GM_MAX_PLAYERS; i++) sp[i] = seat_save(i);
     stats_game_begin(&sctx, &game, sp);
+    sctx.link = netplay;                               /* counted on the stats pages' LINK row */
     if (demo)                                          /* kept so an unfinished demo game can be forgotten */
         for (int i = 0; i < GM_MAX_PLAYERS; i++) if (sp[i] >= 0) memcpy(&demo_snap[i], &save.prof[sp[i]], sizeof(profile_t));
     begin_visit();
@@ -979,6 +1456,7 @@ static void start_match(void)
         if (netplay && p < md_net.n && md_net.seat[p].cpu) game.cpu_seat_level[p] = (int8_t)md_net.seat[p].level;   /* the same on both */
     }
     load_graphics();                                   /* back from the title's VDP setup */
+    looks_apply();                                     /* the reward items' table and carpet (if any) */
     music_game();
     detect_pads();
     memset(&hud_key_prev, 0xFF, sizeof hud_key_prev);
@@ -1072,7 +1550,7 @@ static void demo_tick(void)
 /* ---- cut-throat group choice: the options on the message row ---- */
 static void show_choice(void)
 {
-    static const char *const gn[4] = { "", "1-5", "6-10", "11-15" };
+    static const char *const gn[4] = { "", "REDS", "YELLOWS", "BLUES" };
     const u8 m = game_choice_mask(&game, &table);
     char b[41], part[16];
     snprintf(b, sizeof(b), " CHOOSE:");
@@ -1092,7 +1570,7 @@ static u8 msg_hold;                                        /* frames a choice me
 
 static void chose_group(u8 grp)
 {
-    static const char *const gn[4] = { "", "1-5", "6-10", "11-15" };
+    static const char *const gn[4] = { "", "REDS", "YELLOWS", "BLUES" };
     const int seat = game_choose_seat(&game);
     game_choose(&game, &table, grp);
     char b[41];
@@ -1125,11 +1603,13 @@ static bool act_place(fx x, fx y)
     return TRUE;
 }
 
-static bool act_shot(fx dx, fx dy, fx pwr, fx side, fx top, int call, bool push, int callp)
+static bool act_shot(fx dx, fx dy, fx pwr, fx side, fx top, int call, bool push, int callp, u8 el)
 {
+    if (el > CURL_LEVELS) el = CURL_LEVELS;
     if (game_needs_call(&game)) game_set_call_pocket(&game, callp);
     if (!game_take_shot(&game, &table, dx, dy, pwr, side, top, call, push)) return FALSE;
-    net_send(NA_SHOT, (s8)call, (s8)callp, push, dx, dy, pwr, side, top);   /* settles when the balls stop */
+    table_shot_curl(&table, elev_fx(el));                       /* level cue (0): nothing changes */
+    net_send(NA_SHOT, (s8)call, (s8)callp, (u8)((push ? 1 : 0) | (el << 1)), dx, dy, pwr, side, top);   /* settles when the balls stop */
     return TRUE;
 }
 
@@ -1163,8 +1643,8 @@ static void net_apply(const net_act_t *a)
     switch (a->kind) {
     case NA_PLACE:  if (act_place(a->a, a->b)) auto_aim(); break;
     case NA_SHOT:
-        if (act_shot(a->a, a->b, a->c, a->d, a->e, a->called, a->flag, a->call_pocket)) {
-            set_msg(a->flag ? " PUSH-OUT" : ""); sfx_cue(a->c);
+        if (act_shot(a->a, a->b, a->c, a->d, a->e, a->called, a->flag & 1, a->call_pocket, (u8)(a->flag >> 1))) {
+            set_msg((a->flag & 1) ? " PUSH-OUT" : ""); sfx_cue(a->c);
         }
         break;
     case NA_DECIDE:
@@ -1190,6 +1670,22 @@ static void pause_text(u16 x, u16 y, const char *t, bool hi)
     VDP_drawTextEx(BG_A, t, TILE_ATTR_FULL(hi ? PAL3 : PAL2, TRUE, FALSE, FALSE, 0), x, y, CPU);
 }
 
+/* the pause menu's items: MUSIC only when player 1's pad opened it */
+enum { PI_RESUME, PI_CONTROLS, PI_PLAYERS, PI_MUSIC, PI_QUIT, PI_MINI };
+#define PI_MAX 6
+static u8 pause_items(u8 *it)
+{
+    u8 n = 0;
+    it[n++] = PI_RESUME;
+    it[n++] = PI_CONTROLS;
+    it[n++] = PI_PLAYERS;
+    if (pause_joy == JOY_1) it[n++] = PI_MUSIC;
+    it[n++] = PI_MINI;
+    it[n++] = PI_QUIT;
+    return n;
+}
+
+static const char *pause_note;          /* a line for the pause panel's foot (cleared when it opens) */
 static void pause_draw(void)
 {
     char l[PW + 1];
@@ -1205,60 +1701,293 @@ static void pause_draw(void)
     snprintf(h, sizeof h, "%s", game_mode_name(game.cfg.mode));
     hl = 0; while (h[hl]) hl++;
     pause_text((u16)(PX + (PW - hl) / 2), PY + 2, h, FALSE);
-    static const char *const items[2][2] = { { "RESUME", "QUIT TO MENU" }, { "NO, KEEP PLAYING", "YES, QUIT" } };
-    for (u8 r = 0; r < 2; r++) {
-        snprintf(l, sizeof l, "%c%s", pause_row == r ? '>' : ' ', items[pause_confirm][r]);
+    static const char *const names_main[PI_MAX] = { "RESUME", "CONTROLS", "PLAYERS", "MUSIC", "QUIT TO MENU", "MINI GAMES" };
+    static const char *const names_conf[2] = { "NO, KEEP PLAYING", "YES, QUIT" };
+    u8 it[PI_MAX];
+    const u8 n = pause_confirm ? 2 : pause_items(it);
+    for (u8 r = 0; r < n; r++) {
+        snprintf(l, sizeof l, "%c%s", pause_row == r ? '>' : ' ', pause_confirm ? names_conf[r] : names_main[it[r]]);
         pause_text(PX + 2, (u16)(PY + 4 + r), l, pause_row == r);
     }
-    pause_text(PX + 1, PY + 7, pause_confirm ? "STATS: ABANDONED" : netplay ? "BOTH CONSOLES WAIT" : "", FALSE);
+    pause_text(PX + 1, PY + 10, pause_confirm ? "STATS: ABANDONED" : pause_note ? pause_note : netplay ? "BOTH CONSOLES WAIT" : "", FALSE);
+}
+
+/* ---- the pause menu's MUSIC pages (player 1): the title's OPTIONS > MUSIC, in a bigger panel ---- */
+#define MX 5
+#define MY 6
+#define MW 30
+#define MH 15
+#define M_LIST 9                                   /* song rows on the genre page */
+static u8 pm_row, pm_genre, pm_top, pm_now;
+static bool pm_dirty;                              /* a setting changed: written to the save on the way out */
+
+static void pm_restore(void)
+{
+    table_bg(MX, MY, MW, MH);
+}
+
+static u8 pm_songs_on(u8 g, u8 *total)             /* g = 0xFF: the whole library */
+{
+    static u8 ids[MUS_LIB_MAX];
+    if (g == 0xFF) {
+        u8 on = 0, n = 0, t;
+        for (u8 k = 0; k < lib_genres(); k++) { on += pm_songs_on(k, &t); n += t; }
+        if (total) *total = n;
+        return on;
+    }
+    const u8 n = lib_in_genre(g, ids);
+    u8 on = 0;
+    for (u8 i = 0; i < n; i++) on += lib_on(ids[i]);
+    if (total) *total = n;
+    return on;
+}
+
+static void pm_centre(u16 y, const char *t, bool hi)
+{
+    u16 n = 0; while (t[n]) n++;
+    pause_text((u16)(MX + (MW - n) / 2), y, t, hi);
+}
+
+/* a pad's name as the PLAYERS page shows it: PAD 1/2, or the multitap's pad, and 6-BUTTON if it is one */
+static void joy_name(u16 j, char *o, u16 n)
+{
+    static const u16 tap1[4] = { JOY_1, JOY_3, JOY_4, JOY_5 }, tap2[4] = { JOY_1, JOY_2, JOY_6, JOY_7 };
+    const char *six = pad6(j) ? ", 6-BUTTON" : "";
+    int k = -1;
+    const u16 *tap = tap_kind == TAP_TP2 ? tap2 : tap1;
+    if (tap_kind != TAP_NONE) for (int i = 0; i < 4; i++) if (tap[i] == j) k = i;
+    if (tap_kind == TAP_NONE || k < 0 || (tap_kind == TAP_TP2 && k == 0)) snprintf(o, n, "PAD %d%s", j == JOY_2 ? 2 : 1, six);
+    else if (tap_kind == TAP_EA4) snprintf(o, n, "4-WAY PAD %d%s", k + 1, six);
+    else snprintf(o, n, "TEAM PLAYER %c%s", 'A' + (tap_kind == TAP_TP2 ? k - 1 : k), six);
+}
+
+static void pad_name(int p, char *o, u16 n)
+{
+    if (netplay && !net_seat_local(&md_net, p)) snprintf(o, n, "OTHER CONSOLE");
+    else if (game_seat_cpu(&game, p)) snprintf(o, n, "COMPUTER");
+    else joy_name(seat_joy[p], o, n);
+}
+
+static void pm_draw(void)
+{
+    static const char *const VOL[3] = { "OFF", "LOW", "HIGH" };
+    char l[MW + 1], v[16];
+    const music_cfg_t *m = &save.mus;
+    VDP_fillTileMapRect(BG_A, BLANK_ATTR, MX, MY, MW, MH);
+    for (u16 i = 0; i < MW; i++) l[i] = '-';
+    l[MW] = 0;
+    pause_text(MX, MY + 1, l, FALSE);
+    pause_text(MX, MY + MH - 3, l, FALSE);
+    pm_now = music_now();
+    if (pm_page == PM_CONTROLS) {
+        /* every control, which the HUD no longer lists: buttons in PAL0 (the panels' trim colour) */
+        static const char *const ctl[2][10][2] = { {
+            { "L/R", "AIM" }, { "U/D", "POWER" }, { "A", "FINE AIM, THEN SHOOT" }, { "TAP B", "BACK FROM FINE AIM" },
+            { "B+PAD", "SPIN" }, { "C+U/D", "RAISE CUE TO CURL" }, { "TAP ST", "NEXT BALL" }, { "HOLD ST", "PAUSE" },
+            { "B+A", "PUSH-OUT" }, { "B+C", "CALL A POCKET" } }, {
+            { "L/R", "AIM" }, { "U/D", "POWER" }, { "A", "FINE AIM, THEN SHOOT" }, { "B", "BACK FROM FINE AIM" },
+            { "X+PAD", "SPIN" }, { "Y+U/D", "RAISE CUE TO CURL" }, { "C", "NEXT BALL" }, { "MODE", "PAUSE (OR HOLD START)" },
+            { "Z+A", "PUSH-OUT" }, { "Z", "CALL A POCKET" } } };
+        const u8 six = pad6(pause_joy) ? 1 : 0;      /* the layout of the pad that opened the menu */
+        pm_centre(MY, six ? "CONTROLS - 6 BUTTON PAD" : "CONTROLS", TRUE);
+        for (u8 r = 0; r < 10; r++) {
+            VDP_drawTextEx(BG_A, ctl[six][r][0], TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, 0), MX + 1, MY + 2 + r, CPU);
+            pause_text(MX + 9, (u16)(MY + 2 + r), ctl[six][r][1], FALSE);
+        }
+        pm_centre(MY + MH - 2, "B: BACK", FALSE);
+        return;
+    }
+    if (pm_page == PM_PLAYERS) {
+        /* who is on which pad: a seat's name, then its pad (or the computer / the other console) */
+        pm_centre(MY, "PLAYERS", TRUE);
+        const int n = game_seats(&game);
+        for (int p = 0; p < n && p < GM_MAX_PLAYERS; p++) {
+            char t[MW + 1], dev[24];
+            snprintf(t, sizeof t, "%c%s", game_current(&game) == p ? '>' : ' ', names[p]);
+            pause_text(MX + 2, (u16)(MY + 2 + p * 2), t, game_current(&game) == p);
+            pad_name(p, dev, sizeof dev);
+            VDP_drawTextEx(BG_A, dev, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, 0), MX + 4, MY + 3 + p * 2, CPU);
+        }
+        char t[MW + 1], dev[24];
+        joy_name(pause_joy, dev, sizeof dev);
+        snprintf(t, sizeof t, "PAUSED FROM %s", dev);
+        pm_centre(MY + 11, t, FALSE);
+        pm_centre(MY + MH - 2, "B: BACK", FALSE);
+        return;
+    }
+    if (pm_page == PM_MUSIC) {
+        pm_centre(MY, "MUSIC", TRUE);
+        for (u8 r = 0; r < 5; r++) {
+            const char *label;
+            switch (r) {
+            case 0: label = "VOLUME";        snprintf(v, sizeof v, "%s", VOL[m->volume]); break;
+            case 1: label = "SOUND EFFECTS"; snprintf(v, sizeof v, "%s", VOL[m->sfx]); break;
+            case 2: label = "PLAY MODE";     snprintf(v, sizeof v, "%s", m->shuffle ? "RANDOM" : "SEQUENTIAL"); break;
+            case 3: label = "PLAY TIMER";    snprintf(v, sizeof v, "%d MINUTE%s", m->timer, m->timer == 1 ? "" : "S"); break;
+            default: { u8 t, on = pm_songs_on(0xFF, &t); label = "LIBRARY"; snprintf(v, sizeof v, "%d/%d ON", on, t); break; }
+            }
+            snprintf(l, sizeof l, " %c%-14s %-12s", pm_row == r ? '>' : ' ', label, v);
+            pause_text(MX, (u16)(MY + 2 + r), l, pm_row == r);
+        }
+        pm_centre(MY + 8, "NOW PLAYING", FALSE);
+        pm_centre(MY + 9, m->volume == MV_OFF ? "MUSIC OFF" : pm_now != 0xFF ? lib_name(pm_now) :
+                          pm_songs_on(0xFF, 0) ? "" : "NO SONGS SWITCHED ON", TRUE);
+        pm_centre(MY + MH - 2, pm_row == 4 ? "U/D SELECT  A OPEN LIBRARY" : "U/D SELECT  L/R CHANGE", FALSE);
+    } else if (pm_page == PM_LIBRARY) {
+        pm_centre(MY, "LIBRARY", TRUE);
+        const u8 n = lib_genres();
+        for (u8 g = 0; g < n && g < M_LIST; g++) {
+            u8 t, on = pm_songs_on(g, &t);
+            snprintf(v, sizeof v, "%d/%d ON", on, t);
+            snprintf(l, sizeof l, " %c%c%-15s %-10s", pm_row == g ? '>' : ' ',   /* '*': the playing song's genre */
+                     pm_now != 0xFF && lib_genre_of(pm_now) == g ? '*' : ' ', lib_genre_name(g), v);
+            pause_text(MX, (u16)(MY + 2 + g), l, pm_row == g);
+        }
+        pm_centre(MY + MH - 2, pm_now != 0xFF ? "A OPEN GENRE  * NOW PLAYING" : "U/D SELECT  A OPEN GENRE", FALSE);
+    } else {
+        u8 ids[MUS_LIB_MAX];
+        const u8 n = lib_in_genre(pm_genre, ids);
+        if (pm_row < pm_top) pm_top = pm_row;
+        if (pm_row >= pm_top + M_LIST) pm_top = (u8)(pm_row - M_LIST + 1);
+        pm_centre(MY, lib_genre_name(pm_genre), TRUE);
+        for (u8 r = 0; r < M_LIST; r++) {
+            const u8 k = (u8)(pm_top + r);
+            if (k >= n) break;
+            snprintf(l, sizeof l, " %c%c%-20s %s", pm_row == k ? '>' : ' ', ids[k] == pm_now ? '*' : ' ',
+                     lib_name(ids[k]), lib_on(ids[k]) ? "ON" : "OFF");
+            pause_text(MX, (u16)(MY + 2 + r), l, pm_row == k);
+        }
+        pm_centre(MY + MH - 2, "A ON/OFF  C PLAY  * NOW PLAYING", FALSE);
+    }
+    pm_centre(MY + MH - 1, "B BACK  START RESUME", FALSE);
+}
+
+static void pm_open(void) { pm_page = PM_MUSIC; pm_row = 0; pm_dirty = FALSE; pm_draw(); }
+
+static void pm_leave(void)                         /* back to the pause menu */
+{
+    if (pm_dirty) { save_write(&save); pm_dirty = FALSE; }
+    pm_page = PM_NONE;
+    pm_restore();
+}
+
+/* the music pages' pad: TRUE when START closed the whole pause menu (the caller resumes) */
+static bool pm_input(u16 pressed)
+{
+    music_cfg_t *m = &save.mus;
+    const s8 d = (pressed & K_RIGHT) ? 1 : (pressed & K_LEFT) ? -1 : 0;
+    bool redraw = music_now() != pm_now;           /* a new song started: the name / '*' follow it */
+    if (pressed & K_START) { pm_leave(); return TRUE; }
+    if (pm_page == PM_MUSIC) {
+        if (pressed & K_UP)   { pm_row = (u8)((pm_row + 4) % 5); sfx_ui(UI_MOVE); redraw = TRUE; }
+        if (pressed & K_DOWN) { pm_row = (u8)((pm_row + 1) % 5); sfx_ui(UI_MOVE); redraw = TRUE; }
+        if (d && pm_row < 4) {
+            switch (pm_row) {
+            case 0: m->volume = (u8)((m->volume + 3 + d) % 3); music_apply(); break;
+            case 1: m->sfx = (u8)((m->sfx + 3 + d) % 3); break;
+            case 2: m->shuffle = !m->shuffle; break;
+            default: m->timer = (u8)(1 + (m->timer - 1 + 4 + d) % 4); break;
+            }
+            sfx_ui(UI_CHANGE); pm_dirty = TRUE; redraw = TRUE;
+        }
+        if (pm_row == 4 && (pressed & K_A)) { pm_page = PM_LIBRARY; pm_row = 0; sfx_ui(UI_SELECT); redraw = TRUE; }
+        if (pressed & K_B) { sfx_ui(UI_MOVE); pm_leave(); pause_row = 3; pause_draw(); return FALSE; }
+    } else if (pm_page == PM_LIBRARY) {
+        const u8 n = lib_genres() < M_LIST ? lib_genres() : M_LIST;
+        if (pressed & K_UP)   { pm_row = (u8)((pm_row + n - 1) % n); sfx_ui(UI_MOVE); redraw = TRUE; }
+        if (pressed & K_DOWN) { pm_row = (u8)((pm_row + 1) % n); sfx_ui(UI_MOVE); redraw = TRUE; }
+        if (pressed & K_A) { pm_genre = pm_row; pm_page = PM_GENRE; pm_row = 0; pm_top = 0; sfx_ui(UI_SELECT); redraw = TRUE; }
+        if (pressed & K_B) { pm_page = PM_MUSIC; pm_row = 4; sfx_ui(UI_MOVE); redraw = TRUE; }
+    } else {
+        u8 ids[MUS_LIB_MAX];
+        const u8 n = lib_in_genre(pm_genre, ids);
+        if (n) {
+            if (pressed & K_UP)   { pm_row = (u8)((pm_row + n - 1) % n); sfx_ui(UI_MOVE); redraw = TRUE; }
+            if (pressed & K_DOWN) { pm_row = (u8)((pm_row + 1) % n); sfx_ui(UI_MOVE); redraw = TRUE; }
+            if (d || (pressed & K_A)) { lib_toggle(ids[pm_row]); sfx_ui(UI_CHANGE); pm_dirty = TRUE; redraw = TRUE; }
+            if (pressed & K_C) { music_play(ids[pm_row]); sfx_ui(UI_SELECT); redraw = TRUE; }
+        }
+        if (pressed & K_B) { pm_page = PM_LIBRARY; pm_row = pm_genre; sfx_ui(UI_MOVE); redraw = TRUE; }
+    }
+    if (redraw) pm_draw();
+    return FALSE;
 }
 
 static void pause_close(void)
 {
+    if (pm_page != PM_NONE) pm_leave();            /* the music pages' bigger panel, and their settings saved */
     paused = FALSE; start_held = 0;
     if (netplay) net_send_pause(&md_net, FALSE);
-    VDP_setTileMapEx(BG_A, img_table.tilemap, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, tile_table), PX, PY, PX, PY, PW, PH, CPU);
+    table_bg(PX, PY, PW, PH);
 }
+
+static bool mini_open(u16 joy);                    /* the pause menu's MINI GAMES (mini_md.inc) */
 
 /* TRUE while the pause menu has the pad (the game is frozen this frame) */
 static bool pause_input(u16 pad, u16 pressed)
 {
+    start_tap = FALSE;
     if (demo) return FALSE;                            /* the demo: any button goes back to the title */
     if (!paused) {
         const phase_t ph = game_phase(&game);
         if (ph == PHASE_FRAME_OVER) { start_held = 0; return FALSE; }
         const bool human_aim = ph == PHASE_AIM && !cpu_to_play() && !game_deciding(&game);
-        if (pressed & K_START) start_fine0 = fine_aim;
+        if (pressed & K_START) start_armed = TRUE;
+        start_tap = start_armed && !(pad & K_START) && start_held > 0 && start_held < PAUSE_HOLD && human_aim;
+        if (!(pad & K_START)) start_armed = FALSE;
         if (pad & K_START) { if (start_held < 255) start_held++; } else start_held = 0;
         const bool by_other = other_held == PAUSE_HOLD || (!human_aim && other_tap);
-        if (!by_other && !(start_held == PAUSE_HOLD || (!human_aim && (pressed & K_START)))) return FALSE;
-        if (!by_other && start_held >= PAUSE_HOLD) fine_aim = start_fine0;   /* the press toggled cueing mode: undo it */
+        if (!by_other && !(start_held == PAUSE_HOLD || (!human_aim && (pressed & K_START)) || (pressed & K_MODE))) return FALSE;
+        start_armed = FALSE; start_tap = FALSE;
         pause_joy = by_other ? other_who : shooter_joy;
-        paused = TRUE; pause_confirm = 0; pause_row = 0;
+        paused = TRUE; pause_confirm = 0; pause_row = 0; pause_note = 0; pause_serial++;
         if (netplay) net_send_pause(&md_net, TRUE);    /* the other console waits too */
         sfx_ui(UI_SELECT); pause_draw();
         return TRUE;
     }
+    if (pressed & K_MODE) pressed |= K_START;          /* 6-button pads: MODE closes it, as START does */
+    if (pm_page == PM_CONTROLS || pm_page == PM_PLAYERS) {   /* A / B back to the menu, START resumes */
+        if (pressed & K_START) { sfx_ui(UI_MOVE); pause_close(); }
+        else if (pressed & (K_A | K_B)) { sfx_ui(UI_MOVE); pause_row = pm_page == PM_CONTROLS ? 1 : 2; pm_leave(); pause_draw(); }
+        return TRUE;
+    }
+    if (pm_page != PM_NONE) {                          /* player 1's music pages */
+        if (pm_input(pressed)) { sfx_ui(UI_MOVE); pause_close(); }   /* START: straight back to the game */
+        return TRUE;
+    }
     bool redraw = FALSE;
-    if (pressed & (K_UP | K_DOWN)) { pause_row ^= 1; sfx_ui(UI_MOVE); redraw = TRUE; }
+    u8 it[PI_MAX];
+    const u8 n = pause_confirm ? 2 : pause_items(it);
+    if (pressed & K_UP)   { pause_row = (u8)((pause_row + n - 1) % n); sfx_ui(UI_MOVE); redraw = TRUE; }
+    if (pressed & K_DOWN) { pause_row = (u8)((pause_row + 1) % n); sfx_ui(UI_MOVE); redraw = TRUE; }
     if (pressed & K_A) {
         if (!pause_confirm) {
-            if (pause_row == 0) { sfx_ui(UI_SELECT); pause_close(); return TRUE; }
+            if (it[pause_row] == PI_RESUME) { sfx_ui(UI_SELECT); pause_close(); return TRUE; }
+            if (it[pause_row] == PI_MUSIC)  { sfx_ui(UI_SELECT); pm_open(); return TRUE; }
+            if (it[pause_row] == PI_CONTROLS) { sfx_ui(UI_SELECT); pm_page = PM_CONTROLS; pm_dirty = FALSE; pm_draw(); return TRUE; }
+            if (it[pause_row] == PI_PLAYERS)  { sfx_ui(UI_SELECT); pm_page = PM_PLAYERS; pm_dirty = FALSE; pm_draw(); return TRUE; }
+            if (it[pause_row] == PI_MINI) {
+                if (mini_open(pause_joy)) { sfx_ui(UI_SELECT); return TRUE; }
+                sfx_foul(); pause_note = "FINISH THE SHOT FIRST"; pause_draw(); return TRUE;
+            }
             pause_confirm = 1; pause_row = 0; sfx_ui(UI_CHANGE); redraw = TRUE;
         } else if (pause_row == 1) {
             sfx_ui(UI_SELECT); paused = FALSE; start_held = 0; back_to_title(); return TRUE;
         } else { sfx_ui(UI_SELECT); pause_close(); return TRUE; }
     } else if (pressed & (K_B | K_START)) {
         sfx_ui(UI_MOVE);
-        if (pause_confirm && (pressed & K_B)) { pause_confirm = 0; pause_row = 1; redraw = TRUE; }
+        if (pause_confirm && (pressed & K_B)) { pause_confirm = 0; pause_row = (u8)(pause_items(it) - 1); redraw = TRUE; }
         else { pause_close(); return TRUE; }
     }
     if (redraw) pause_draw();
     return TRUE;
 }
 
+#include "mini_md.inc"                             /* the pause menu's MINI GAMES */
+
 static void play_input(u16 pad, u16 pressed)
 {
+    held_bc = 0;
     if (demo) return;                                  /* the CPU plays every seat; demo_tick starts the next game */
     const phase_t ph = game_phase(&game);
     if (net_over) {                                    /* the other console quit / the link was lost */
@@ -1318,12 +2047,28 @@ static void play_input(u16 pad, u16 pressed)
             else set_msg(" CAN'T PLACE THE CUE BALL THERE");
         }
     } else if (ph == PHASE_AIM) {
-        if ((pad & K_B) && !(pressed & K_A)) {                                   /* spin: B + d-pad, aim stays put */
+        /* A: into fine aim, then the shot.  B held + d-pad: spin; a short tap of B on its own leaves fine aim.
+         * C held + up/down: raise / lower the cue (curl).  START: a short tap picks the next ball (a long
+         * hold pauses, see pause_input).  B + A: push-out, B + C: call another pocket. */
+        /* 6-button pads: X held + d-pad = spin (as B), Y held + up/down = cue angle (C becomes "next ball"),
+         * Z = call another pocket, or Z + A = push-out on the shot after the break, MODE = pause. B, B+A and
+         * B+C still work as on a 3-button pad. */
+        const bool six = pad6(shooter_joy);
+        const u16 k_spin = K_B | K_X, k_lift = six ? K_Y : K_C;
+        held_bc = (u8)(((pad & k_spin) ? 1 : 0) | ((pad & k_lift) ? 2 : 0));
+        if (pressed & K_B) { b_armed = TRUE; b_hold = 0; }
+        if (pad & K_B) { if (b_hold < 255) b_hold++; }
+        if ((pad & k_spin) && !(pressed & K_A)) {                                /* spin: B + d-pad, aim stays put */
             if (pressed & K_UP)    spin_try(0, 1);
             if (pressed & K_DOWN)  spin_try(0, -1);
             if (pressed & K_LEFT)  spin_try(-1, 0);
             if (pressed & K_RIGHT) spin_try(1, 0);
+            if (pressed & (K_UP | K_DOWN | K_LEFT | K_RIGHT)) b_armed = FALSE;
             aim_hold = 0;
+        } else if (pad & k_lift) {                                               /* cue angle: C + up/down */
+            if ((pressed & K_UP) && elev < CURL_LEVELS) { elev++; sfx_ui(UI_CHANGE); hud_serial++; }
+            if ((pressed & K_DOWN) && elev > 0)         { elev--; sfx_ui(UI_CHANGE); hud_serial++; }
+            aim_hold = 0; pow_hold = 0;
         } else {
             u8 turn = 0;
             if (pad & K_LEFT)  turn = 1;
@@ -1354,31 +2099,59 @@ static void play_input(u16 pad, u16 pressed)
             if (st && (pad & K_DOWN)) power = (u8)(power <= st ? 1 : power - st);
         }
 
-        if (pressed & K_START) { fine_aim = !fine_aim; aim_hold = 0; }   /* cueing mode on / off */
+        if (start_tap || (six && (pressed & K_C) && !(pad & K_B))) {             /* next playable ball */
+            int id = game_next_legal(&game, &table, focus_id);
+            if (id > 0) { focus_on(id); sfx_ui(UI_MOVE); }
+            fine_aim = FALSE; aim_hold = 0;
+        }
         if (pressed & K_A) {
-            fx dx, dy;
-            aim16_dir(aim16, &dx, &dy);                                  /* = aim_dir(aim16 / 64) on a coarse step */
-            fx pwr = (fx)(FX_ONE / POWER_STEPS) * power;                /* 0..FX_ONE */
-            fx side, top;
-            spin_strike(&side, &top);                                    /* centred cursor = dead centre */
-            bool push = (pad & K_B) && game_push_available(&game);   /* B + A: push-out */
-            int call = focus_id > 0 ? focus_id : guide_hit;
-            if (act_shot(dx, dy, pwr, side, top, call, push, game_needs_call(&game) ? called_pocket() : -1)) {
-                set_msg(push ? " PUSH-OUT" : ""); fine_aim = FALSE; sfx_cue(pwr);
+            b_armed = FALSE;
+            if (!fine_aim) { fine_aim = TRUE; aim_hold = 0; sfx_ui(UI_CHANGE); }  /* first press: fine aim */
+            else {
+                fx dx, dy;
+                aim16_dir(aim16, &dx, &dy);                                  /* = aim_dir(aim16 / 64) on a coarse step */
+                fx pwr = (fx)(FX_ONE / POWER_STEPS) * power;                /* 0..FX_ONE */
+                fx side, top;
+                spin_strike(&side, &top);                                    /* centred cursor = dead centre */
+                bool push = (pad & (K_B | K_Z)) && game_push_available(&game);   /* B + A (Z + A): push-out */
+                int call = focus_id > 0 ? focus_id : guide_hit;
+                if (act_shot(dx, dy, pwr, side, top, call, push, game_needs_call(&game) ? called_pocket() : -1, elev)) {
+                    set_msg(push ? " PUSH-OUT" : ""); fine_aim = FALSE; sfx_cue(pwr);
+                    cue_strike = CUE_JAB;                    /* the cue jabs, then slides away */
+                }
             }
         }
-        if ((pressed & K_C) && (pad & K_B)) {                          /* B + C: call another pocket */
+        if (((pressed & K_C) && (pad & K_B)) ||                         /* B + C: call another pocket */
+            (six && (pressed & K_Z) && !game_push_available(&game))) {    /* (Z; on a push-out shot Z is for Z + A) */
+            b_armed = FALSE;
             if (game_needs_call(&game)) {
                 int cp = called_pocket();
                 pocket_sel = (s8)((cp + 1) % 6);
                 pocket_ball = (s8)(focus_id > 0 ? focus_id : guide_hit);
                 sfx_ui(UI_CHANGE);
             }
-        } else if (pressed & K_C) {
-            int id = game_next_legal(&game, &table, focus_id);
-            if (id > 0) { focus_on(id); sfx_ui(UI_MOVE); }
+        }
+        if (b_armed && !(pad & K_B)) {                                  /* B released: a tap leaves fine aim */
+            b_armed = FALSE;
+            if (b_hold < B_TAP && fine_aim) { fine_aim = FALSE; aim_hold = 0; sfx_ui(UI_MOVE); }
         }
     }
+}
+
+/* what the CPU is going for, on the message row while it lines up (so you can see its plan) */
+static void cpu_say_plan(void)
+{
+    static const char *const pk[6] = { "TOP LEFT", "TOP RIGHT", "BOTTOM LEFT", "BOTTOM RIGHT", "TOP MIDDLE", "BOTTOM MIDDLE" };
+    char b[41];
+    if (cpu_shot.push) snprintf(b, sizeof b, " CPU: PUSH-OUT");
+    else if (cpu.have_pot && cpu.pot_pocket >= 0 && cpu.pot_pocket < 6) {
+        const char *how = cpu_shot.elev ? "CURLS " : cpu.kind == 2 /* a bank (cpu.c) */ ? "BANKS " : "";
+        if (game_numbered(&game)) snprintf(b, sizeof b, " CPU %s%d INTO %s", how, cpu.pot_id, pk[(u8)cpu.pot_pocket]);
+        else snprintf(b, sizeof b, " CPU %sINTO %s", how, pk[(u8)cpu.pot_pocket]);
+    } else if (cpu.have_pot) snprintf(b, sizeof b, " CPU BREAKS");
+    else if (cpu.have_fb && cpu.fb_id > 0 && game_numbered(&game)) snprintf(b, sizeof b, " CPU PLAYS SAFE OFF %d", cpu.fb_id);
+    else snprintf(b, sizeof b, " CPU PLAYS SAFE");
+    set_msg(b);
 }
 
 static void cpu_turn(void)
@@ -1402,16 +2175,27 @@ static void cpu_turn(void)
         return;
     }
     if (ph != PHASE_AIM) return;
-    if (game_deciding(&game)) { act_decide(TRUE); set_msg(" CPU PLAYS THE TABLE"); return; }   /* the CPU always plays on */
+    if (game_deciding(&game)) {                            /* below PRO the CPU always plays on */
+        const bool on = game_cpu_play_on(&game, &table);
+        act_decide(on); set_msg(on ? " CPU PLAYS THE TABLE" : " CPU PASSES IT BACK");
+        return;
+    }
     switch (cpu_state) {
     case CPU_BEGIN:
         game_cpu_begin(&game, &cpu, &table, (uint32_t)anim_tick + table.frame);
+        {   /* what it learns from its shot tests: a CPU save keeps its own, other CPUs learn per level this session */
+            static cpu_learn_t session_learn[CPU_LEVELS];
+            const int8_t sv = seat_save(game_current(&game));
+            const int lv = game_seat_level(&game, game_current(&game));
+            cpu_set_learn(&cpu, sv >= 0 ? &save.prof[sv].learn : &session_learn[lv < 0 ? 0 : lv >= CPU_LEVELS ? CPU_LEVELS - 1 : lv]);
+        }
         cpu_state = CPU_THINK;
         if (!msg_hold) set_msg(" CPU THINKING...");
         break;
     case CPU_THINK:
         if (cpu_think(&cpu, &game.eng, &table)) {
             cpu_get_shot(&cpu, &cpu_shot);
+            cpu_say_plan();
             cpu_timer = 0;
             cpu_state = CPU_WAIT;
         }
@@ -1420,14 +2204,97 @@ static void cpu_turn(void)
         if (++cpu_timer >= 40) {
             int cp = -1;
             if (game_needs_call(&game)) { cp = cpu_target_pocket(&cpu); if (cp < 0) cp = auto_pocket; }
-            if (act_shot(cpu_shot.dx, cpu_shot.dy, cpu_shot.power, cpu_shot.side, cpu_shot.top, cpu_target(&cpu), FALSE, cp))
-                sfx_cue(cpu_shot.power);
+            const bool push = cpu_shot.push && game_push_available(&game);   /* PRO only (cpu.c) */
+            const bool shot = act_shot(cpu_shot.dx, cpu_shot.dy, cpu_shot.power, cpu_shot.side, cpu_shot.top,
+                                       cpu_target(&cpu), push, cp, cpu_shot.elev);   /* elev: PRO's curl */
+            if (shot) sfx_cue(cpu_shot.power);
             cpu_timer = 0;
             cpu_state = CPU_BEGIN;
-            set_msg("");
+            set_msg(shot && push ? " PUSH-OUT" : "");
         }
         break;
     }
+}
+
+/* Every seat a CPU: when the frame is over, the CPU "presses A" after a few seconds and racks the next
+ * one, game after game, until a person presses C for the title (or A sooner). In a link game the host's
+ * console does it, once both consoles have settled. */
+#define AUTO_NEXT_SECONDS 5
+static u16 over_frames;
+static void auto_next(void)
+{
+    if (demo || net_over || paused || app != APP_PLAY || game_phase(&game) != PHASE_FRAME_OVER || !all_cpu()) { over_frames = 0; return; }
+    if (netplay && (!md_net.host || !net_can_act(&md_net))) return;
+    if (++over_frames < demo_secs(AUTO_NEXT_SECONDS)) return;
+    over_frames = 0;
+    sfx_ui(UI_SELECT);
+    act_next();
+}
+
+/* a link game: show the other console what our player (person or CPU) is doing at the table */
+static void aim_share(void)
+{
+    if (!netplay || net_over || !actor_local() || app != APP_PLAY) return;
+    const phase_t ph = game_phase(&game);
+    if (game_choosing(&game) || game_deciding(&game) || (ph != PHASE_AIM && ph != PHASE_PLACE_CUE)) return;
+    const bool by_cpu = cpu_to_play();
+    uint8_t b[NET_AIM_MAX];
+    u8 n;
+    if (ph == PHASE_PLACE_CUE) {
+        if (by_cpu && cpu_timer == 0) return;                 /* the CPU hasn't picked its spot yet */
+        const u16 x = (u16)(cur_x >> 12), y = (u16)(cur_y >> 12);   /* 1/16 of a pixel */
+        b[0] = by_cpu ? RW_CPU_PLACE : RW_PLACE;
+        b[1] = (uint8_t)(x >> 8); b[2] = (uint8_t)x; b[3] = (uint8_t)(y >> 8); b[4] = (uint8_t)y;
+        n = 5;
+    } else {
+        u16 a; u8 pw; s8 call, cp;
+        if (by_cpu) {
+            if (cpu_state != CPU_WAIT) return;             /* still thinking */
+            a = aim16_from_vector(cpu_shot.dx, cpu_shot.dy);
+            pw = (u8)((cpu_shot.power * 64) >> 16);
+            call = (s8)cpu_target(&cpu);
+            cp = cpu_target_pocket(&cpu) >= 0 ? (s8)cpu_target_pocket(&cpu) : auto_pocket;
+            b[0] = RW_CPU_AIM; b[4] = 0; b[5] = 0; b[6] = 0;
+        } else {
+            a = aim16; pw = power;
+            call = (s8)(focus_id > 0 ? focus_id : guide_hit);
+            cp = called_pocket();
+            b[0] = RW_AIM; b[4] = (uint8_t)spin_x; b[5] = (uint8_t)spin_y; b[6] = (uint8_t)(fine_aim | (elev << 1));
+        }
+        b[1] = (uint8_t)(a >> 8); b[2] = (uint8_t)a; b[3] = pw;
+        b[7] = (uint8_t)(game_needs_call(&game) ? call : -1); b[8] = (uint8_t)(game_needs_call(&game) ? cp : -1);
+        n = 9;
+    }
+    if (aim_sent_frames < 255) aim_sent_frames++;
+    bool same = n == aim_last_n;                           /* SGDK has no memcmp */
+    for (u8 i = 0; same && i < n; i++) if (b[i] != aim_last[i]) same = FALSE;
+    if (aim_sent_frames < AIM_SEND_FRAMES || (same && aim_sent_frames < AIM_REFRESH_FRAMES)) return;
+    net_send_aim(&md_net, b, n);
+    memcpy(aim_last, b, n); aim_last_n = n; aim_sent_frames = 0;
+}
+
+/* ...and show what the other console's player is doing */
+static void aim_watch(void)
+{
+    uint8_t b[NET_AIM_MAX];
+    const u8 n = net_aim(&md_net, b);
+    if (!n || !watching_turn() || app != APP_PLAY) return;
+    const phase_t ph = game_phase(&game);
+    if ((b[0] == RW_AIM || b[0] == RW_CPU_AIM) && n >= 9 && ph == PHASE_AIM) {
+        aim16 = (u16)(b[1] << 8 | b[2]);
+        power = b[3] > 64 ? 64 : b[3];
+        spin_x = (s8)b[4]; spin_y = (s8)b[5];
+        if (spin_x * spin_x + spin_y * spin_y > SPIN_STEPS * SPIN_STEPS) spin_x = spin_y = 0;
+        fine_aim = (b[6] & 1) != 0;
+        elev = (u8)((b[6] >> 1) & 7); if (elev > CURL_LEVELS) elev = 0;
+        remote_call = (s8)b[7]; remote_pocket = (s8)b[8];
+        if (remote_pocket > 5) remote_pocket = -1;
+    } else if ((b[0] == RW_PLACE || b[0] == RW_CPU_PLACE) && n >= 5 && ph == PHASE_PLACE_CUE) {
+        cur_x = (fx)(u16)(b[1] << 8 | b[2]) << 12;
+        cur_y = (fx)(u16)(b[3] << 8 | b[4]) << 12;
+    } else return;
+    remote_kind = b[0];
+    hud_serial++;                                          /* the power bar, help line and call follow it */
 }
 
 /* ------------------------------------------------------------------ main */
@@ -1435,6 +2302,7 @@ static void cpu_turn(void)
 static void app_init(void)
 {
     save_load(&save);                                  /* profiles, stats, last settings (blank SRAM: defaults) */
+    items_open();                                      /* reward items, after the saves (src/items.h) */
     game_init(&game, &save.cfg[GM_ENGLISH]);
     app = APP_SETUP;
     audio_init();
@@ -1492,6 +2360,7 @@ static void game_frame(void)
     u32 pt0 = getSubTick(), pt1 = pt0;
 #endif
     static u16 last_joy;                           /* the shooter's pad changed: no stale presses */
+    if (app == APP_MINI) { audio_frame(); mini_frame(); return; }
     u16 pad = read_pad();
     const int cs = game_current(&game);
     const u16 jnow = paused ? (u16)(0x100 | pause_joy) : (app == APP_SETUP || cs < 0 || cs >= GM_MAX_PLAYERS) ? JOY_1 : seat_joy[cs];
@@ -1508,6 +2377,7 @@ static void game_frame(void)
             /* 5 minutes on the menu or options with no button held on any pad: the demo */
             if (read_joy(JOY_ALL) || !title_idle_screen()) idle_frames = 0;
             else if (++idle_frames >= demo_secs(DEMO_IDLE_SECONDS)) demo_begin();
+            title_idle((u16)idle_frames, (u16)demo_secs(DEMO_IDLE_SECONDS));   /* the ring thins out: the hidden timer */
             if (app == APP_SETUP) { anim_tick++; return; }   /* the title draws itself */
         }
     } else {
@@ -1523,6 +2393,11 @@ static void game_frame(void)
         bool done = FALSE;
         if (netplay) net_play_frame();
         bool frozen = pause_input(pad, pressed);
+        if (app == APP_MINI) { anim_tick++; return; }  /* MINI GAMES just opened */
+        if (netplay && !net_over && md_net.pend_has && md_net.pend.kind == NA_MINI) {   /* the other console's MINI GAMES */
+            net_act_t a;
+            if (net_remote(&md_net, &a)) { ms_remote_from_pool(&a); anim_tick++; return; }
+        }
         if (netplay && !frozen && !net_over) {         /* paused on the other console: both wait */
             static bool shown;
             if (md_net.peer_paused) { frozen = TRUE; if (!shown) { set_msg(" PAUSED ON THE OTHER CONSOLE"); shown = TRUE; } }
@@ -1545,17 +2420,20 @@ static void game_frame(void)
         }
         if (netplay && !frozen && !net_over && game_phase(&game) != PHASE_MOVING) {
             net_act_t a;                               /* the other console's move */
-            if (net_remote(&md_net, &a)) net_apply(&a);
+            if (net_remote(&md_net, &a)) { if (a.kind == NA_MINI) { ms_remote_from_pool(&a); anim_tick++; return; } net_apply(&a); }
         }
         if (!frozen) {
             play_input(pad, pressed);
             if (app == APP_PLAY) cpu_turn();
+            auto_next();
+            aim_share();
             if (demo && app == APP_PLAY) demo_tick();
         }
         if (app != APP_PLAY) { anim_tick++; return; }  /* just left for the title: it has drawn itself, so
                                                          * no game sprites or HUD text on top of it */
     }
 
+    if (netplay) aim_watch();
 #ifdef NP_PERF
     u32 ps0 = getSubTick();
 #endif
@@ -1564,6 +2442,7 @@ static void game_frame(void)
     u32 ps1 = getSubTick();
 #endif
     draw_hud();
+    hud_glow();
 #ifdef NP_PERF
     u32 ps2 = getSubTick();
 #endif

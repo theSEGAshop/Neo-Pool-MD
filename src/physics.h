@@ -142,6 +142,10 @@ typedef struct {
  * and kept outside table_t, so results are bit-for-bit the same with or without a reader. */
 typedef struct { fx ball_hit, cushion_hit; } phys_sound_t;
 extern phys_sound_t phys_sound;
+/* Contacts for the mini games (src/mini.c): bit j of phys_touch[i] is set when balls i and j struck each other
+ * (approaching) since the reader last cleared it. Like phys_sound it is written by table_step and never read by
+ * the simulation, so results are bit-for-bit the same with or without a reader. */
+extern uint16_t phys_touch[NUM_BALLS];
 
 void table_clear(table_t *t);                       /* every ball off the table */
 void table_rack(table_t *t);                        /* place balls 1-15 in the rack */
@@ -151,6 +155,15 @@ bool table_shoot(table_t *t, fx dir_x, fx dir_y, fx power); /* power 0..FX_ONE; 
 /* Same, striking the cue ball `side` right of centre and `top` above centre (fractions of the radius;
  * 0,0 is a centre-ball stun shot, SPIN_ROLL_TOP is a natural roll, negative top is draw). */
 bool table_shoot_spin(table_t *t, fx dir_x, fx dir_y, fx power, fx side, fx top);
+/* Curl (swerve / masse): call straight after a successful table_shoot_spin. elev 0..FX_ONE is how far the
+ * back of the cue is raised (0 = level, nothing changes). An elevated cue with side tilts the ball's spin
+ * axis, held here as a sideways part of the roll vector: the cloth's sliding friction then bends the path
+ * towards the side struck, as a parabola (the slip keeps its direction while it closes), until the ball
+ * grips and runs on straight. Right-hand side curls right. */
+#ifndef CURL_MAX
+#define CURL_MAX FX_FROM_FLOAT(1.2)          /* sideways roll at full elevation, x the side spin */
+#endif
+void table_shot_curl(table_t *t, fx elev);
 void table_step(table_t *t);                        /* advance one 60 Hz frame */
 bool table_is_moving(const table_t *t);
 
