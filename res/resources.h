@@ -144,5 +144,6 @@ extern const TileSet ts_fx;
 extern const Palette pal_fx;
 extern const TileSet ts_hud;
 extern const Palette pal_hud;
+extern const TileSet ts_cue;
 
 #endif // _RES_RESOURCES_H_
