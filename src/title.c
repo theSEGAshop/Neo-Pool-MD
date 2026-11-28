@@ -31,6 +31,20 @@ static tscreen_t screen;
 
 static s16 ring_x[NUM_RING], ring_y[NUM_RING];
 static u16 t_bg, t_font, t_ball, t_logo[2];
+/* Text placement, to the pixel. BG_A (the text and the logo) is scrolled down BODY_DROP pixels, so every
+ * line under the header bar has a gap above it. Two kinds of row are drawn with shifted copies of the font
+ * to cancel that out and more: the header (text row 8) goes up 4 (net 2 up: centred in the header bar,
+ * pixel lines 60-71) and the footer rows (25 and 27, in the band at the bottom) go up 2 (net: where they
+ * always were, not pushed off the bottom). A shifted row's letters are split over two tile rows: the lower
+ * part on the row itself (t_font_up[k]) and the top part at the bottom of the row above (t_font_cap[k]).
+ * Those rows above (7, 24, 26) carry no text of their own. */
+#define BODY_DROP 2
+#define HDR_ROW 8
+#define FOOT_A 25
+#define FOOT_B 27
+static u16 t_font_up[2], t_font_cap[2];               /* [0]: up 4 (the header), [1]: up 2 (the footer) */
+static u8 row_shift(u16 row) { return row == HDR_ROW ? 1 : (row == FOOT_A || row == FOOT_B) ? 2 : 0; }   /* 0: none, else set+1 */
+static bool cap_row(u16 row) { return row == HDR_ROW - 1 || row == FOOT_A - 1 || row == FOOT_B - 1; }
 static char text_cache[28][39];
 
 /* ------------------------------------------------------------------ text (the Neo Geo fix layer) */
@@ -60,7 +74,37 @@ static void write_row(u16 row)
         attr[i] = TILE_ATTR_FULL(hi && !lit ? PAL3 : PAL2, TRUE, FALSE, FALSE, t_font + c - TA_FONT_FIRST);
     }
     hi_sweep_at[row] = sc;
+    const u8 sh = row_shift(row);
+    if (sh) {                                         /* a shifted row: its font, and its letters' tops on the row above */
+        static u16 cap[38];
+        for (u16 i = 0; i < 38; i++) {
+            const u16 g = (u16)((attr[i] & 0x07FF) - t_font);
+            cap[i] = (u16)((attr[i] & ~0x07FF) | (t_font_cap[sh - 1] + g));
+            attr[i] = (u16)((attr[i] & ~0x07FF) | (t_font_up[sh - 1] + g));
+        }
+        VDP_setTileMapDataRow(BG_A, cap, row - 1, 1, 38, CPU);
+    }
     VDP_setTileMapDataRow(BG_A, attr, row, 1, 38, CPU);
+}
+
+/* the shifted fonts (see BODY_DROP), made from ta_font a few glyphs at a time */
+static void load_shifted_fonts(void)
+{
+    static u32 up[8 * 16], cap[8 * 16];
+    for (u16 k = 0; k < 2; k++) {
+        const u16 n = k == 0 ? 4 : 2;                 /* pixels up */
+        for (u16 g0 = 0; g0 < TA_FONT_TILES; g0 += 16) {
+            for (u16 g = 0; g < 16; g++) {
+                const u32 *t = &ta_font[(g0 + g) * 8];
+                for (u16 y = 0; y < 8; y++) {
+                    up[g * 8 + y] = y + n < 8 ? t[y + n] : 0;
+                    cap[g * 8 + y] = y >= 8 - n ? t[y - (8 - n)] : 0;
+                }
+            }
+            VDP_loadTileData(up, t_font_up[k] + g0, 16, CPU);
+            VDP_loadTileData(cap, t_font_cap[k] + g0, 16, CPU);
+        }
+    }
 }
 
 static void put_text(u16 row, const char *s, bool hi)
@@ -70,6 +114,7 @@ static void put_text(u16 row, const char *s, bool hi)
     while (s[n] && n < 38) { buf[n] = s[n]; n++; }
     while (n < 38) buf[n++] = ' ';
     buf[38] = 0;
+    if (cap_row(row)) return;                         /* the tops of the shifted row below live here */
     bool same = (((hi_rows >> row) & 1) == hi);         /* SGDK has no memcmp */
     for (u16 i = 0; same && i < 39; i++) if (text_cache[row][i] != buf[i]) same = FALSE;
     if (same) return;
@@ -95,11 +140,12 @@ static void hi_update(bool ring)
         if (sc != was) write_row(r);
     }
     if (ring || (t & 1)) return;
-    /* amber -> gold -> white-hot -> back (MD 0BGR), and a stutter of 2-3 dark blinks every few seconds */
+    /* amber -> gold -> white-hot -> back (MD 0BGR), and a stutter of 2-3 bright flashes every few seconds (they
+       used to blink near-black, which on a screenshot looked like the wrong colour) */
     static const u16 glow[8] = { 0x004E, 0x006E, 0x028E, 0x02AE, 0x04CE, 0x08EE, 0x04CE, 0x02AE };
     u16 col[1] = { glow[(t >> 3) & 7] };
     const u16 f = t % 337;
-    if (f == 40 || f == 46 || f == 220 || f == 224 || f == 230) col[0] = 0x0024;
+    if (f == 40 || f == 46 || f == 220 || f == 224 || f == 230) col[0] = 0x0EEE;
     static const u16 shadow[1] = { 0x0420 };
     PAL_setColors(3 * 16 + 12, col, 1, DMA_QUEUE);
     PAL_setColors(3 * 16 + 15, shadow, 1, DMA_QUEUE);
@@ -214,6 +260,8 @@ void title_enter(void)
     VDP_clearPlane(BG_A, TRUE);
     VDP_clearPlane(BG_B, TRUE);
     VDP_resetSprites();
+    VDP_setScrollingMode(HSCROLL_PLANE, VSCROLL_PLANE);
+    VDP_setVerticalScroll(BG_A, -BODY_DROP);          /* the text BODY_DROP pixels lower (main.c's load_graphics puts it back) */
 
     u16 idx = TILE_USER_INDEX;
     t_bg = idx;     idx += TA_BG_TILES;
@@ -221,9 +269,11 @@ void title_enter(void)
     t_ball = idx;   idx += 5 * 4;
     t_logo[0] = idx; idx += TA_LOGO_SLOT;
     t_logo[1] = idx; idx += TA_LOGO_SLOT;
+    for (u16 k = 0; k < 2; k++) { t_font_up[k] = idx; idx += TA_FONT_TILES; t_font_cap[k] = idx; idx += TA_FONT_TILES; }
     if (idx > TILE_USER_MAX_INDEX) SYS_die("VRAM: title tiles");
     VDP_loadTileData(ta_bg_tiles, t_bg, TA_BG_TILES, DMA);
     VDP_loadTileData(ta_font, t_font, TA_FONT_TILES, DMA);
+    load_shifted_fonts();
     VDP_loadTileData(ta_ball_tiles, t_ball, 5 * 4, DMA);
 
     /* background on BG_B: generated map entries carry the palette (0/1) in bits 13-14 */
@@ -362,7 +412,7 @@ static void change_opt(game_config_t *c, u8 opt, s8 d)
     case O_BIH:   c->eng.ball_in_hand = !c->eng.ball_in_hand; break;
     case O_SHOTS: c->eng.shots_after_foul = c->eng.shots_after_foul == 1 ? 2 : 1; break;
     case O_BLACK: c->eng.black_on_break = c->eng.black_on_break == BLACK_BREAK_RESPOT ? BLACK_BREAK_RERACK : BLACK_BREAK_RESPOT; break;
-    case O_OPP: {                                     /* 2 PLAYERS, CPU BEGINNER .. CPU PRO; debug: 2 CPU BEGINNER .. 2 CPU PRO */
+    case O_OPP: {                                     /* 2 PLAYERS, CPU BEGINNER .. CPU PRO; debug: 2 CPU BEGIN .. 2 CPU PRO */
         const u8 nv = debug_mode ? 2 * CPU_LEVELS + 1 : CPU_LEVELS + 1;
         u8 v = (c->cpu_mask & 1) ? (u8)(CPU_LEVELS + 1 + c->cpu_level) : (c->cpu_mask & 2) ? (u8)(c->cpu_level + 1) : 0;
         if (v >= nv) v = 0;
@@ -396,7 +446,7 @@ static void opt_text(const game_config_t *c, u8 opt, const char **label, char *v
     case O_SHOTS: *label = "SHOTS AFTER FOUL"; mini_snprintf(val, 12, "%d", c->eng.shots_after_foul); break;
     case O_BLACK: *label = "BLACK ON BREAK";   mini_snprintf(val, 12, "%s", c->eng.black_on_break == BLACK_BREAK_RESPOT ? "RESPOT" : "RE-RACK"); break;
     case O_OPP:   *label = "OPPONENT";
-        if (c->cpu_mask & 1) mini_snprintf(val, 16, "2 CPU %s", level_name[c->cpu_level]);
+        if (c->cpu_mask & 1) mini_snprintf(val, 16, "2 CPU %s", c->cpu_level ? level_name[c->cpu_level] : "BEGIN");   /* 12 at most: the value column */
         else if (c->cpu_mask & 2) mini_snprintf(val, 16, "CPU %s", level_name[c->cpu_level]); else mini_snprintf(val, 16, "2 PLAYERS");
         break;
     case O_PUSH:  *label = "PUSH-OUT";         mini_snprintf(val, 12, "%s", c->push_out ? "ON" : "OFF"); break;
@@ -446,14 +496,13 @@ static void draw_menu(const save_t *sv)
         if (r < n) {
             const char *label;
             opt_text(c, mode_opts[mode][r], &label, v);
-            mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", setup_row == r + 1 ? '>' : ' ', label, v);
+            mini_snprintf(l, sizeof l, "    %c%-16s: %s", setup_row == r + 1 ? '>' : ' ', label, v);
             put_line(9 + r, l);
         } else put_line(9 + r, "");
     }
     if (debug_mode) put_line(14, "        PRESS A TO START   DEBUG"); else put_line(14, "           PRESS A TO START");
     put_centre(17, mode_desc[mode]);
-    /* STATS and OPTIONS: the last two rows of the menu (up/down reaches them like the others; B and C still
-       jump straight there) */
+    /* STATS and OPTIONS: the last two rows of the menu, reached with up/down like the others */
     const u8 st = (u8)(n + 1), op = (u8)(n + 2);
     if (setup_row == st) put_centre_hi(25, "> STATS <"); else put_centre(25, "STATS");
     if (setup_row == op) put_centre_hi(27, "> OPTIONS <"); else put_centre(27, "OPTIONS");
@@ -514,7 +563,7 @@ static void draw_players(const save_t *sv)
                 if (cpu) mini_snprintf(v, sizeof v, "%s %s", nm, level_name[sv->prof[p].cpu_level]); else mini_snprintf(v, sizeof v, "%s", nm);
             } else if (cpu) mini_snprintf(v, sizeof v, "CPU %s", level_name[c->cpu_level]);
             else mini_snprintf(v, sizeof v, "GUEST");
-            mini_snprintf(l, sizeof l, "    %c%-12s : %-16s", r == prow ? '>' : ' ', lab, v);
+            mini_snprintf(l, sizeof l, "    %c%-8s: %s", r == prow ? '>' : ' ', lab, v);
             put_line(9 + r, l);
         } else put_line(9 + r, "");
     }
@@ -569,13 +618,13 @@ static void draw_stats(const save_t *sv)
     const profile_t *p = &sv->prof[stats_slot];
     if (p->used) {
         name_of(sv, stats_slot, nm);
-        char k[20]; k[0] = 0;
-        if (p->kind == PK_CPU) mini_snprintf(k, sizeof k, " - CPU %s", level_name[p->cpu_level]);
-        mini_snprintf(l, sizeof l, "< %d %s%s%s >", stats_slot + 1, nm, k, sv->master == stats_slot ? " - MASTER" : "");
+        /* 26 characters fit between the header bar's rivets: a CPU save's level goes on the page label */
+        mini_snprintf(l, sizeof l, "< %d %s%s >", stats_slot + 1, nm, sv->master == stats_slot ? " - MASTER" : "");
     } else mini_snprintf(l, sizeof l, "< %d EMPTY SAVE >", stats_slot + 1);
     put_centre(8, l);
     static const char *const page_name[STATS_PAGES] = { "OVERALL", "FOULS AND CPU", "GAMES 1/2", "GAMES 2/2", "RANKINGS" };
-    if (p->used && stats_page == STATS_PAGES - 1) mini_snprintf(l, sizeof l, "PAGE %d/%d: RANKINGS - %d GAMES TO RANK", STATS_PAGES, STATS_PAGES, RANK_MIN);
+    if (p->used && stats_page == STATS_PAGES - 1) mini_snprintf(l, sizeof l, "%d/%d RANKINGS: %d GAMES TO RANK", STATS_PAGES, STATS_PAGES, RANK_MIN);
+    else if (p->used && p->kind == PK_CPU) mini_snprintf(l, sizeof l, "%d/%d %s - CPU %s", stats_page + 1, STATS_PAGES, page_name[stats_page], level_name[p->cpu_level]);
     else if (p->used) mini_snprintf(l, sizeof l, "PAGE %d/%d: %s", stats_page + 1, STATS_PAGES, page_name[stats_page]);
     else l[0] = 0;
     put_centre(TALL_LABEL, l);
@@ -585,7 +634,7 @@ static void draw_stats(const save_t *sv)
     if (!p->used) {
         mini_snprintf(row[3], 40, "        NO SAVE IN THIS SLOT");
         mini_snprintf(row[5], 40, "       PRESS A TO CREATE ONE");
-        if (sv->master >= NUM_PROFILES) mini_snprintf(row[7], 40, "  THE FIRST SAVE MADE IS THE MASTER");
+        if (sv->master >= NUM_PROFILES) mini_snprintf(row[7], 40, "     THE FIRST SAVE IS THE MASTER");
     } else if (stats_page == 0) {
         u32 games = 0, won = 0, lost = 0;
         for (u8 m = 0; m < GM_COUNT; m++) { games += p->mode[m].played; won += p->mode[m].won; lost += p->mode[m].lost; }
@@ -619,7 +668,7 @@ static void draw_stats(const save_t *sv)
             while (j >= 0 && rank_before(&sv->prof[v], &sv->prof[ord[j]])) { ord[j + 1] = ord[j]; j--; }
             ord[j + 1] = v;
         }
-        mini_snprintf(row[0], 40, "   %-4s%-10s%6s%6s%7s", "POS", "NAME", "GAMES", "WON", "WIN");
+        mini_snprintf(row[0], 40, "   %-4s%-9s%6s%6s%7s", "POS", "NAME", "GAMES", "WON", "WIN");
         u8 place = 0;
         for (u8 i = 0; i < n; i++) {
             const profile_t *q = &sv->prof[ord[i]];
@@ -627,7 +676,7 @@ static void draw_stats(const save_t *sv)
             if (q->rank_played >= RANK_MIN) mini_snprintf(pos, sizeof pos, "%d", ++place); else mini_snprintf(pos, sizeof pos, "--");
             name_of(sv, ord[i], nm);
             fmt_pct(a, sizeof a, q->rank_won, q->rank_played);
-            mini_snprintf(row[1 + i], 40, "   %-4s%-10s%6u%6u%7s", pos, nm, q->rank_played, q->rank_won, q->rank_played ? a : "-");
+            mini_snprintf(row[1 + i], 40, "   %-4s%-9s%6u%6u%7s", pos, nm, q->rank_played, q->rank_won, q->rank_played ? a : "-");
             if (ord[i] == stats_slot) hi_row = (s8)(1 + i);
         }
     } else if (stats_page == 1) {
@@ -667,23 +716,26 @@ static void draw_stats(const save_t *sv)
  * for INTRO_WAIT frames on each, so a press meant for the menu can't skip it. ---- */
 #define INTRO_WAIT 120                /* 2 seconds */
 static u8 intro_page, intro_wait;
-static const char *const intro_text[2][11] = {
-    { "YOU HAVE 10 SAVE SLOTS.", "", "A SAVE IS A PERSON OR A CPU PLAYER,", "EACH WITH ITS OWN STATS AND RANKING.", "",
-      "STATS ARE KEPT AFTER EVERY SHOT AND", "EVERY FINISHED GAME. QUITTING A GAME", "COUNTS AS ABANDONED, NOT LOST.", "",
-      "ANYONE CAN PLAY AS ANY SAVE, AND", "CPU SAVES CAN TAKE CPU SEATS." },
-    { "EVERY SAVE HAS A PASSCODE OF 4 TO 6", "PRESSES (D-PAD, A, B, C). IT IS ONLY", "NEEDED TO EDIT OR ERASE THAT SAVE.", "",
-      "THE FIRST SAVE MADE IS THE MASTER.", "THE MASTER PASSCODE CAN DELETE ANY", "SAVE, OR WIPE THEM ALL FROM", "OPTIONS > MEMORY.", "",
-      "WRITE YOUR PASSCODES DOWN!", "" },
+#define INTRO_PAGES 3
+static const char *const intro_text[INTRO_PAGES][11] = {   /* 29 characters at most: inside the panel */
+    { "YOU HAVE 10 SAVE SLOTS.", "", "A SAVE IS A PERSON OR A CPU", "PLAYER, WITH ITS OWN STATS", "AND RANKING.", "",
+      "ANYONE CAN PLAY AS ANY SAVE,", "AND CPU SAVES CAN TAKE THE", "CPU SEATS.", "", "" },
+    { "STATS ARE KEPT AFTER EVERY", "SHOT AND EVERY GAME. QUITTING", "A GAME COUNTS AS ABANDONED,", "NOT LOST.", "",
+      "EVERY SAVE HAS A PASSCODE OF", "4 TO 6 PRESSES (D-PAD, A, B,", "C). IT IS ONLY NEEDED TO", "EDIT OR ERASE THAT SAVE.", "", "" },
+    { "THE FIRST SAVE MADE IS THE", "MASTER. THE MASTER PASSCODE", "CAN DELETE ANY SAVE, OR WIPE", "THEM ALL FROM", "OPTIONS > MEMORY.", "",
+      "", "WRITE YOUR PASSCODES DOWN!", "", "", "" },
 };
+#define INTRO_HI 7                    /* the last page's shimmering line */
+static const char *const intro_head[INTRO_PAGES] = { "HOW SAVES WORK  1/3", "STATS AND PASSCODES  2/3", "THE MASTER SAVE  3/3" };   /* 26 at most: between the bar's rivets */
 
 static void draw_intro(void)
 {
-    put_centre(8, intro_page == 0 ? "HOW SAVES WORK  1/2" : "PASSCODES AND THE MASTER  2/2");
+    put_centre(8, intro_head[intro_page]);
     for (u8 i = 0; i < 11; i++) {
         const char *t = intro_text[intro_page][i];
-        if (intro_page == 1 && i == 9) put_centre_hi((u16)(9 + i), t); else put_centre((u16)(9 + i), t);
+        if (intro_page == INTRO_PAGES - 1 && i == INTRO_HI) put_centre_hi((u16)(9 + i), t); else put_centre((u16)(9 + i), t);
     }
-    put_centre(TALL_LABEL, intro_wait ? "PLEASE READ..." : intro_page == 0 ? "A: NEXT PAGE" : "A: GO TO THE SAVES");
+    put_centre(TALL_LABEL, intro_wait ? "PLEASE READ..." : intro_page < INTRO_PAGES - 1 ? "A: NEXT PAGE" : "A: GO TO THE SAVES");
     put_line(25, "");
     put_line(27, "");
 }
@@ -793,7 +845,7 @@ static void draw_music(const save_t *sv)
         case 3: label = "PLAY TIMER";    mini_snprintf(v, sizeof v, "%d MINUTE%s", m->timer, m->timer == 1 ? "" : "S"); break;
         default: { u8 t, on = songs_on(0xFF, &t); label = "LIBRARY"; mini_snprintf(v, sizeof v, "%d/%d ON", on, t); break; }
         }
-        mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", mus_row == r ? '>' : ' ', label, v);
+        mini_snprintf(l, sizeof l, "    %c%-16s: %s", mus_row == r ? '>' : ' ', label, v);
         put_line(9 + r, l);
     }
     put_line(14, "");
@@ -949,7 +1001,7 @@ static void draw_items(const save_t *sv)
     put_line(12, ""); put_centre(13, l);
     for (u8 r = 14; r <= 19; r++) put_line(r, "");
     put_centre(15, own ? "" : "EARN THEM: OPTIONS > REWARDS");
-    put_centre(TALL_LABEL, "THE TABLE AND CARPET OF THE FIRST SEAT'S SAVE");
+    put_centre(TALL_LABEL, "TABLE AND CARPET: SEAT 1'S SAVE");
     put_line(25, "UP/DOWN SELECT  LEFT/RIGHT CHANGE");
     put_line(27, "            B BACK");
 }
@@ -958,18 +1010,18 @@ static void draw_new(void)
 {
     char l[48];
     put_centre(8, "NEW SAVE");
-    mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", new_row == 0 ? '>' : ' ', "PLAYER", new_kind == PK_CPU ? "CPU" : "PERSON");
+    mini_snprintf(l, sizeof l, "    %c%-16s: %s", new_row == 0 ? '>' : ' ', "PLAYER", new_kind == PK_CPU ? "CPU" : "PERSON");
     put_line(9, l);
     if (new_kind == PK_CPU) {
-        mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", new_row == 1 ? '>' : ' ', "CPU LEVEL", level_name[new_level]);
+        mini_snprintf(l, sizeof l, "    %c%-16s: %s", new_row == 1 ? '>' : ' ', "CPU LEVEL", level_name[new_level]);
         put_line(10, l);
-        mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", new_row == 2 ? '>' : ' ', "DEMO GAMES", new_demo ? "PLAYS" : "STAYS OUT");
+        mini_snprintf(l, sizeof l, "    %c%-16s: %s", new_row == 2 ? '>' : ' ', "DEMO GAMES", new_demo ? "PLAYS" : "STAYS OUT");
         put_line(11, l);
     } else { put_line(10, ""); put_line(11, ""); }
     for (u8 r = 12; r <= 13; r++) put_line(r, "");
-    put_centre(15, new_kind == PK_CPU ? "A COMPUTER PLAYER WITH ITS OWN STATS" : "A PERSON WITH THEIR OWN STATS");
-    put_centre(16, new_kind == PK_CPU ? "IT CAN TAKE ANY CPU SEAT IN A GAME" : "");
-    put_centre(17, new_kind == PK_CPU && new_row == 2 ? "DEMO GAMES: THE CPUS PLAYING THEMSELVES" : "");
+    put_centre(15, new_kind == PK_CPU ? "A CPU PLAYER WITH ITS OWN STATS" : "A PERSON WITH THEIR OWN STATS");
+    put_centre(16, new_kind == PK_CPU ? "IT CAN TAKE ANY CPU SEAT" : "");
+    put_centre(17, new_kind == PK_CPU && new_row == 2 ? "DEMO: THE CPUS PLAY THEMSELVES" : "");
     put_centre(18, new_kind == PK_CPU && new_row == 2 ? "WHEN THE MENU IS LEFT ALONE" : "");
     put_line(19, "");
     put_centre(TALL_LABEL, "NEXT: A NAME, THEN A PASSCODE");
@@ -1020,8 +1072,8 @@ static void draw_edit(const save_t *sv)
     u8 r = 0;
     for (u8 k = 0; k < 6; k++) {
         if (!rows[k]) continue;
-        if (k == 2) mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", edit_row == k ? '>' : ' ', rows[k], level_name[p->cpu_level]);
-        else if (k == 3) mini_snprintf(l, sizeof l, "    %c%-16s : %-10s", edit_row == k ? '>' : ' ', rows[k], p->no_demo ? "STAYS OUT" : "PLAYS");
+        if (k == 2) mini_snprintf(l, sizeof l, "    %c%-16s: %s", edit_row == k ? '>' : ' ', rows[k], level_name[p->cpu_level]);
+        else if (k == 3) mini_snprintf(l, sizeof l, "    %c%-16s: %s", edit_row == k ? '>' : ' ', rows[k], p->no_demo ? "STAYS OUT" : "PLAYS");
         else mini_snprintf(l, sizeof l, "    %c%s", edit_row == k ? '>' : ' ', rows[k]);
         put_line(9 + r++, l);
     }
@@ -1029,7 +1081,7 @@ static void draw_edit(const save_t *sv)
     /* every row written once a frame (blanking a row and then writing it again made the text flicker) */
     const bool master_note = edit_row == 5 && sv->master == edit_slot;
     for (u8 y = 15; y <= 19; y++) if (!master_note || y < 15 || y > 17) put_line(y, "");
-    if (master_note) { put_centre_hi(15, "THIS IS THE MASTER SAVE"); put_centre_hi(16, "IT GOES ONLY WITH OPTIONS > MEMORY"); put_centre_hi(17, "> WIPE ALL SAVES"); }
+    if (master_note) { put_centre_hi(15, "THIS IS THE MASTER SAVE"); put_centre_hi(16, "IT GOES ONLY WITH OPTIONS >"); put_centre_hi(17, "MEMORY > WIPE ALL SAVES"); }
     put_centre(TALL_LABEL, cpu ? "A CPU SAVE" : "");
     put_line(25, edit_row == 2 || edit_row == 3 ? "UP/DOWN SELECT  LEFT/RIGHT CHANGE" : "UP/DOWN SELECT  A CHOOSE");
     put_line(27, "            B BACK");
@@ -1101,11 +1153,11 @@ static void draw_link(void)
     char l[48];
     const link_t *k = &md_link;
     put_centre(8, "LINK TEST");
-    mini_snprintf(l, sizeof l, "    THIS CONSOLE         : < %s >", link_host ? "HOST" : "JOIN");
+    mini_snprintf(l, sizeof l, "    THIS CONSOLE    : < %s >", link_host ? "HOST" : "JOIN");
     put_line(9, l);
     put_line(10, "");
     const u8 ln = link_md_lines();
-    mini_snprintf(l, sizeof l, "    LINES D0-D3 TH       : %d%d%d%d %d", ln & 1, (ln >> 1) & 1, (ln >> 2) & 1, (ln >> 3) & 1, (ln >> 4) & 1);
+    mini_snprintf(l, sizeof l, "    LINES D0-D3 TH  : %d%d%d%d %d", ln & 1, (ln >> 1) & 1, (ln >> 2) & 1, (ln >> 3) & 1, (ln >> 4) & 1);
     put_line(11, l);
     const char *st = lt_blocked ? "UNPLUG THE PAD FROM PORT 2" : link_connected(k) ? "CONNECTED" : k->state == LK_RUN ? "STARTING" :
                      k->state == LK_READY || k->state == LK_QUIET ? "FOUND, GETTING READY" : "WAITING FOR THE OTHER";
@@ -1117,9 +1169,9 @@ static void draw_link(void)
     mini_snprintf(l, sizeof l, "    RECONNECTS %-4u SPEED %u B/S", (unsigned)(k->resyncs > 9999 ? 9999 : k->resyncs), (unsigned)(lt_speed > 99999 ? 99999 : lt_speed));
     put_line(15, l);
     put_line(16, "");
-    put_centre(17, "PLUG THE CABLE INTO PORT 2 ON BOTH");
-    put_centre(18, "SET ONE CONSOLE TO HOST, ONE TO JOIN");
-    put_centre(19, "NOTHING PLUGGED IN: THE LINES READ 1");
+    put_centre(17, "CABLE IN PORT 2 ON BOTH CONSOLES");
+    put_centre(18, "ONE HOST, ONE JOIN");
+    put_centre(19, "NO CABLE: THE LINES READ 1");
     put_centre(TALL_LABEL, "OPTIONS > LINK TEST");
     put_line(25, "LEFT/RIGHT HOST OR JOIN");
     put_line(27, "            B BACK");
@@ -1261,17 +1313,17 @@ static void draw_lobby(const save_t *sv)
     char l[48], lab[24];
     const bool conn = net_connected(t);
     put_centre(8, "LINK PLAY");
-    mini_snprintf(l, sizeof l, conn ? "    THIS CONSOLE         :   %s" : "    THIS CONSOLE         : < %s >", nl_host ? "HOST" : "JOIN");
+    mini_snprintf(l, sizeof l, conn ? "    THIS CONSOLE    :   %s" : "    THIS CONSOLE    : < %s >", nl_host ? "HOST" : "JOIN");
     put_line(9, l);
     const char *st = nl_blocked ? "UNPLUG THE PAD FROM PORT 2" :
-                     t->build_bad ? "NOT THE SAME BUILD ON BOTH CONSOLES" :
+                     t->build_bad ? "DIFFERENT BUILDS ON THE CONSOLES" :
                      !conn ? "WAITING FOR THE OTHER CONSOLE" : "CONNECTED";
     put_centre_hi(10, st);
     put_line(11, "");
     if (!conn) {
         for (u8 r = 12; r <= 19; r++) if (r != 17 && r != 18) put_line(r, "");   /* each row once a frame */
         put_centre(17, "CABLE IN PORT 2 ON BOTH CONSOLES");
-        put_centre(18, "ONE HOST (MODE AND RULES), ONE JOIN");
+        put_centre(18, "ONE HOST (MODE, RULES), ONE JOIN");
         put_centre(TALL_LABEL, "OPTIONS > LINK PLAY");
         put_line(25, "LEFT/RIGHT HOST OR JOIN");
         put_line(27, "            B BACK");
@@ -1280,10 +1332,10 @@ static void draw_lobby(const save_t *sv)
     const u8 base = t->host ? 2 : 0;
     const bool edit = !t->ready_me;
     const bool have = t->host || t->setup_seen;
-    mini_snprintf(l, sizeof l, "  %cMODE         %s%s%s", t->host && edit && nl_row == 0 ? '>' : ' ',
+    mini_snprintf(l, sizeof l, "   %cMODE        %s%s%s", t->host && edit && nl_row == 0 ? '>' : ' ',
                   t->host ? "< " : "  ", have ? game_mode_name(t->cfg.mode) : "...", t->host ? " >" : "");
     put_line(12, l);
-    mini_snprintf(l, sizeof l, "  %cSEATS        %sHOST %d + JOIN %d%s", t->host && edit && nl_row == 1 ? '>' : ' ',
+    mini_snprintf(l, sizeof l, "   %cSEATS       %sHOST %d + JOIN %d%s", t->host && edit && nl_row == 1 ? '>' : ' ',
                   t->host ? "< " : "  ", t->h, t->n - t->h, t->host ? " >" : "");
     put_line(13, have ? l : "");
     put_line(14, "");
@@ -1292,11 +1344,11 @@ static void draw_lobby(const save_t *sv)
         const bool local = net_seat_local(t, p);
         nl_seat_label(&t->seat[p], p, lab, sizeof lab);
         const bool sel = local && edit && nl_row == base + (p - net_my_first(t));
-        mini_snprintf(l, sizeof l, "  %c%d %s   %s%s%s", sel ? '>' : ' ', p + 1, p < t->h ? "HOST" : "JOIN",
+        mini_snprintf(l, sizeof l, "   %c%d %s  %s%s%s", sel ? '>' : ' ', p + 1, p < t->h ? "HOST" : "JOIN",
                       local && edit ? "< " : "  ", lab, local && edit ? " >" : "");
         put_line((u16)(15 + p), l);
     }
-    put_line(19, t->host ? "    RULES: AS SET ON THIS CONSOLE'S MENU" : "    RULES: AS SET ON THE HOST'S MENU");
+    put_line(19, t->host ? "    RULES: THIS CONSOLE'S MENU" : "    RULES: THE HOST'S MENU");
     put_centre_hi(TALL_LABEL, t->ready_me ? (net_peer_ready(t) ? "STARTING..." : "READY - WAITING FOR THE OTHER") :
                   net_peer_ready(t) ? "THE OTHER CONSOLE IS READY" : "PRESS START WHEN READY");   /* in the label's place */
     put_line(25, edit ? "UP/DOWN SELECT  LEFT/RIGHT CHANGE" : "");
@@ -1338,7 +1390,7 @@ static void draw_delete(const save_t *sv)
             put_line(9 + r, l);
         } else put_line(9 + r, "");
     }
-    put_centre_hi(TALL_LABEL, sv->prof[del_row].used && del_row == sv->master ? "THE MASTER GOES ONLY WITH WIPE ALL" : "");
+    put_centre_hi(TALL_LABEL, sv->prof[del_row].used && del_row == sv->master ? "THE MASTER GOES WITH WIPE ALL" : "");
     put_line(25, "UP/DOWN SELECT  A DELETE");
     put_line(27, "            B BACK");
 }
@@ -1518,7 +1570,7 @@ bool title_frame(u16 pressed, save_t *sv)
         if (pressed & K_UP)   { setup_row = (u8)((setup_row + rows - 1) % rows); sfx_ui(UI_MOVE); }
         if (pressed & K_DOWN) { setup_row = (u8)((setup_row + 1) % rows); sfx_ui(UI_MOVE); }
         const bool on_stats = setup_row == row_stats, on_opts = setup_row == row_opts;
-        if ((pressed & K_C) || (on_opts && (pressed & (K_A | K_START)))) { opt_row = 0; sfx_ui(UI_SELECT); go(TS_OPTIONS); break; }
+        if (on_opts && (pressed & (K_A | K_START))) { opt_row = 0; sfx_ui(UI_SELECT); go(TS_OPTIONS); break; }   /* (C no longer jumps here) */
         if (d && !on_stats && !on_opts) {
             const bool was_mode = setup_row == 0;
             sfx_ui(UI_CHANGE);
@@ -1526,7 +1578,7 @@ bool title_frame(u16 pressed, save_t *sv)
                 sv->mode = (u8)((sv->mode + GM_COUNT + d) % GM_COUNT);
             } else change_opt(c, mode_opts[sv->mode][setup_row - 1], d);
         }
-        if ((pressed & K_B) || (on_stats && (pressed & (K_A | K_START)))) {
+        if (on_stats && (pressed & (K_A | K_START))) {      /* (B no longer jumps here) */
             sfx_ui(UI_SELECT); stats_slot = 0; stats_page = 0;
             if (!sv->intro_seen) { intro_page = 0; intro_wait = INTRO_WAIT; go(TS_INTRO); } else go(TS_STATS);
             break;
@@ -1712,7 +1764,7 @@ bool title_frame(u16 pressed, save_t *sv)
         if (intro_wait) { intro_wait--; break; }              /* every button ignored until it runs out */
         if (pressed & (K_A | K_START)) {
             sfx_ui(UI_SELECT);
-            if (intro_page == 0) { intro_page = 1; intro_wait = INTRO_WAIT; clear_rows(8, 27); break; }
+            if (intro_page < INTRO_PAGES - 1) { intro_page++; intro_wait = INTRO_WAIT; clear_rows(8, 27); break; }
             sv->intro_seen = 1; save_write(sv); go(TS_STATS);
         }
         break;

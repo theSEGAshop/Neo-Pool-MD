@@ -1004,9 +1004,24 @@ if (typeof module !== "undefined") module.exports = NPL;
         } catch (e) { res(null); }
       });
     }
+    /* Where the game comes from, first that answers: the newest build on GitHub (once the repository is
+       public; until then GitHub says no and the page moves on), the neopool.bin next to this page, then the
+       game file chosen earlier with "Game file" (kept in this browser). Never from the browser's cache. */
+    var ROM_SOURCES = [
+      { url: "https://raw.githubusercontent.com/theSEGAshop/Neo-Pool-MD/main/adapter/web/neopool.bin", name: "the newest build on GitHub" },
+      { url: "neopool.bin", name: "neopool.bin next to this page" }
+    ];
+    var romFrom = "";                                /* where the game running now came from */
     function romFile() {
-      return fetch("neopool.bin").then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
-        .then(function (b) { return new Uint8Array(b); }, function () { return idb("get").then(function (b) { return b ? new Uint8Array(b) : null; }); });
+      function from(i) {
+        if (i >= ROM_SOURCES.length)
+          return idb("get").then(function (b) { romFrom = b ? "stored" : ""; return b ? new Uint8Array(b) : null; });
+        return fetch(ROM_SOURCES[i].url, { cache: "no-store" })
+          .then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
+          .then(function (b) { if (b.byteLength < 0x200) throw 0; romFrom = ROM_SOURCES[i].name; return new Uint8Array(b); })
+          .catch(function () { return from(i + 1); });
+      }
+      return from(0);
     }
     function script(src) {
       return new Promise(function (res, rej) { var e = document.createElement("script"); e.src = src; e.onload = res; e.onerror = rej; document.head.appendChild(e); });
@@ -1036,7 +1051,10 @@ if (typeof module !== "undefined") module.exports = NPL;
         }
         mod = m;
         if (vad && vad.room) mod._emu_room(1, epoch(), now());
-        $("bPower").hidden = true; note("");
+        $("bPower").hidden = true;
+        note(rom ? "" : romFrom == "stored"
+          ? "Neither GitHub nor this page had neopool.bin, so this is the game file you chose earlier (kept in this browser). For a newer build, choose it with \u201cGame file\u201d."
+          : "Game: " + romFrom + ".");
         if (!running) { running = true; last = performance.now(); requestAnimationFrame(tick); }
       }).catch(function (e) { note(e.message || String(e)); });
     }

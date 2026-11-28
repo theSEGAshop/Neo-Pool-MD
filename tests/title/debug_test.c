@@ -29,6 +29,9 @@ void SYS_die(char *e) { printf("SYS_die %s\n", e); }
 void VDP_clearPlane(VDPPlane p, u8 w) { (void)p; (void)w; }
 u8 VDP_loadTileData(const u32 *d, u16 i, u16 n, TransferMethod t) { (void)d; (void)i; (void)n; (void)t; return 1; }
 void VDP_resetSprites(void) {}
+static s16 vscrollA;
+void VDP_setVerticalScroll(VDPPlane p, s16 v) { if (p == BG_A) vscrollA = v; }
+void VDP_setScrollingMode(u16 h, u16 v) { (void)h; (void)v; }
 void VDP_setBackgroundColor(u8 c) { (void)c; }
 void VDP_setHilightShadow(u8 v) { (void)v; }
 void VDP_setPlaneSize(u16 w, u16 h, u8 s) { (void)w; (void)h; (void)s; }
@@ -74,6 +77,9 @@ static void presses(const u16 *k, int n) { for (int i = 0; i < n; i++) press(k[i
 /* the ring as main.c drives it: `gone` balls of 16 gone */
 static void ring_at(int gone) { title_idle((u16)(gone * 100), 1600); }
 
+/* the main menu's OPTIONS row (the last one), then A: C no longer jumps there */
+static void open_options(void) { setup_row = (u8)(n_opts(SV.mode) + 2); press(K_A); }
+
 static void code(void) { press(K_UP); press(K_DOWN); press(K_LEFT); press(K_RIGHT); }
 
 int main(void)
@@ -83,9 +89,13 @@ int main(void)
     title_enter();
     for (int i = 0; i < 60; i++) title_frame(0, &SV);
 
+    /* B and C on the main menu do nothing now (STATS and OPTIONS are rows of the menu) */
+    press(K_B); CHECK(screen == TS_MENU, "B stays on the menu");
+    press(K_C); CHECK(screen == TS_MENU, "C stays on the menu");
+
     /* off at power on: no LINK TEST, P1 never the computer */
     CHECK(!debug_mode, "off at power on");
-    press(K_C); CHECK(screen == TS_OPTIONS && !on_screen("LINK TEST") && on_screen("REWARDS"), "LINK TEST hidden");
+    open_options(); CHECK(screen == TS_OPTIONS && !on_screen("LINK TEST") && on_screen("REWARDS"), "LINK TEST hidden");
     for (int i = 0; i < 6; i++) press(K_DOWN);
     CHECK(opt_row < 4, "the cursor skips the hidden row");
     press(K_B);
@@ -124,7 +134,7 @@ int main(void)
     CHECK(debug_mode, "on again");
 
     /* debug: LINK TEST, 2 CPU */
-    press(K_C); CHECK(on_screen("LINK TEST"), "LINK TEST shown");
+    open_options(); CHECK(on_screen("LINK TEST"), "LINK TEST shown");
     for (int i = 0; i < 4; i++) press(K_DOWN);
     CHECK(opt_row == 4, "LINK TEST is the last row"); press(K_A); CHECK(screen == TS_LINK, "and it opens");
     press(K_B); CHECK(screen == TS_OPTIONS && opt_row == 4, "back to it"); press(K_B);

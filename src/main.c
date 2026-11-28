@@ -149,7 +149,7 @@ static u8 pot_anim[NUM_BALLS];
 static s16 pot_x0[NUM_BALLS], pot_y0[NUM_BALLS], pot_x1[NUM_BALLS], pot_y1[NUM_BALLS];
 
 /* VRAM tile bases */
-static u16 tile_table, tile_balls, tile_fx, tile_hud;
+static u16 tile_table, tile_balls, tile_fx, tile_hud, tile_panel;
 /* tiles inside ts_balls (see tools/gen_gfx.py) */
 #define BT_BALL(k)      (1 + (k))              /* k: 0 cue, 1 red, 2 yellow, 3 black */
 #define BT_SHRINK(k, s) (5 + (k) * 3 + (s))    /* s: 0..2, larger to smaller */
@@ -295,13 +295,38 @@ static u16 spr_n;
 #define PW 22
 #define PH 12
 
+/* the pause panels' tiles (made here, loaded by load_graphics; drawn by panel_draw further down) */
+enum { PT_FILL, PT_EDGE, PT_SIDE, PT_CORNER, PT_HEAD, PT_SEL, PT_SEP, PT_SPARK0, PT_SPARK1, PT_SPARK2, PT_COUNT };
+static const u32 panel_tiles[PT_COUNT * 8] = {
+    /* fill: navy with a faint diagonal grain */
+    0x1BBBBBBB, 0xBBBBBBBB, 0xBBBBBB1B, 0xBBBBBBBB, 0xBBBB1BBB, 0xBBBBBBBB, 0xBB1BBBBB, 0xBBBBBBBB,
+    /* top edge (bottom: flipped): black, cream, gold, orange, black, then the fill */
+    0x22222222, 0xDDDDDDDD, 0x77777777, 0x88888888, 0x22222222, 0xBBBBBBBB, 0xBB1BBBBB, 0xBBBBBBBB,
+    /* left side (right: flipped): the top edge turned on its side */
+    0x2D782BBB, 0x2D782BBB, 0x2D782BB1, 0x2D782BBB, 0x2D782BBB, 0x2D782BBB, 0x2D7821BB, 0x2D782BBB,
+    /* top-left corner (others: flipped), with a gold rivet */
+    0x22222222, 0x2DDDDDDD, 0x2D777777, 0x2D788888, 0x2D782222, 0x2D782BDB, 0x2D782D78, 0x2D782B8B,
+    /* header band */
+    0xEEEEEEEE, 0x11111111, 0x11111111, 0x11111111, 0x11111111, 0x11111111, 0x11111111, 0x22222222,
+    /* the selected item's bar */
+    0xBBBBBBBB, 0xCCCCCCCC, 0x11111111, 0x11111111, 0x11111111, 0x11111111, 0x11111111, 0xBBBBBBBB,
+    /* separator: an engraved line */
+    0x1BBBBBBB, 0xBBBBBBBB, 0xBBBBBB1B, 0x22222222, 0xCCCCCCCC, 0xBBBBBBBB, 0xBB1BBBBB, 0xBBBBBBBB,
+    /* sparkle frames (sprites): a point, a small cross, a four-point star */
+    0x00000000, 0x00000000, 0x00000000, 0x000F0000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x000D0000, 0x00DFD000, 0x000D0000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x000D0000, 0x0D0F0D00, 0xDFFFFFD0, 0x0D0F0D00, 0x000D0000, 0x00000000, 0x00000000,
+};
+#define PANEL_ATTR(t, v, h) TILE_ATTR_FULL(PAL2, TRUE, v, h, tile_panel + (t))
+static void panel_sparkles(void);
+
 /* Written straight into SGDK's sprite cache (what VDP_setSpriteFull does, without the call): this runs
  * for every ball, shadow and guide dot each frame. Off-screen sprites are dropped, so a sprite never
  * lands on VDP x = 0 (which would act as a sprite mask). */
 static inline void spr_add(s16 x, s16 y, u16 attr)
 {
     if (spr_n >= 80 || (u16)(x + 7) >= 320 + 7 || (u16)(y + 7) >= 224 + 7) return;
-    if (paused && x > PX * 8 - 8 && x < (PX + PW) * 8 && y > PY * 8 - 8 && y < (PY + PH) * 8) return;   /* under the pause menu */
+    if (paused && x > (PX - 1) * 8 - 8 && x < (PX + PW + 1) * 8 && y > (PY - 1) * 8 - 8 && y < (PY + PH + 1) * 8) return;   /* under the pause panel and its frame */
     VDPSprite *sp = &vdpSpriteCache[spr_n];
     sp->y = y + 0x80;
     sp->size_link = (u16)((SPRITE_SIZE(1, 1) << 8) | (spr_n + 1));
@@ -833,6 +858,7 @@ static void draw_sprites(void)
     read_cut = NO_CUT;
 
     spr_n = 0;
+    if (paused) panel_sparkles();                     /* round the pause panel's frame, in front of everything */
     if (pm_page != PM_NONE) { spr_end(); return; }   /* the music pages' big panel: no balls drawn over it */
 
     /* HUD: strike point on the spin indicator (front-most) */
@@ -1214,6 +1240,7 @@ static void stats_after_shot(void)
 static void load_graphics(void)
 {
     VDP_setScreenWidth320();
+    VDP_setVerticalScroll(BG_A, 0);                    /* the title scrolls its text down (title.c BODY_DROP) */
     VDP_setPlaneSize(64, 32, TRUE);
     PAL_setColors(0, palette_black, 64, DMA);
 
@@ -1231,6 +1258,7 @@ static void load_graphics(void)
     tile_cue = idx;   VDP_loadTileSet(&ts_cue, tile_cue, DMA); idx += ts_cue.numTile;   /* the fine-aim cue */
     cue_out = CUE_GONE; cue_strike = 0; cue_item = 0;
     tile_look = idx;  idx += LOOK_TILES;                       /* reward items: a skin's and a carpet's tiles */
+    tile_panel = idx; VDP_loadTileData(panel_tiles, tile_panel, PT_COUNT, DMA); idx += PT_COUNT;   /* the pause panel */
     lk_n = 0; look_used = 0;
     if (idx > TILE_USER_MAX_INDEX) SYS_die("VRAM: too many tiles");
 
@@ -1670,6 +1698,102 @@ static void pause_text(u16 x, u16 y, const char *t, bool hi)
     VDP_drawTextEx(BG_A, t, TILE_ATTR_FULL(hi ? PAL3 : PAL2, TRUE, FALSE, FALSE, 0), x, y, CPU);
 }
 
+/* ---- the pause panels' finish: a framed, textured panel on BG_B (the table on BG_A is opened up over
+ * it, so the text sits on the panel), a header band, a highlight bar under the selected item with a
+ * glint sweeping along it, and sparkles twinkling around the gold frame. The frame is one cell outside
+ * the panel's text area. All in the HUD's palette (PAL2): 1 slate, 2 black, 7 gold, 8 orange,
+ * 11 navy, 12 lavender, 13 cream, 14 pale lavender, 15 white. ---- */
+
+static u16 panel_x, panel_y, panel_w, panel_h;      /* the open panel's text area (the frame is outside it) */
+
+/* a panel: the frame and textured fill on BG_B, BG_A opened up (transparent) over the whole of it */
+static void panel_draw(u16 x, u16 y, u16 w, u16 h)
+{
+    static u16 row[40];
+    panel_x = x; panel_y = y; panel_w = w; panel_h = h;
+    const u16 x0 = x - 1, y0 = y - 1, x1 = x + w, y1 = y + h;
+    for (u16 yy = y0; yy <= y1; yy++) {
+        for (u16 xx = x0; xx <= x1; xx++) {
+            const bool l = xx == x0, r = xx == x1, t = yy == y0, b = yy == y1;
+            u16 a;
+            if ((l || r) && (t || b)) a = PANEL_ATTR(PT_CORNER, b, r);
+            else if (t || b) a = PANEL_ATTR(PT_EDGE, b, FALSE);
+            else if (l || r) a = PANEL_ATTR(PT_SIDE, FALSE, r);
+            else a = PANEL_ATTR(PT_FILL, FALSE, FALSE);
+            row[xx - x0] = a;
+        }
+        VDP_setTileMapDataRow(BG_B, row, yy, x0, (u16)(x1 - x0 + 1), CPU);
+    }
+    VDP_fillTileMapRect(BG_A, TILE_ATTR_FULL(PAL2, TRUE, FALSE, FALSE, 0), x0, y0, (u16)(w + 2), (u16)(h + 2));
+}
+
+/* a band across the panel's text area on BG_B (the header, the selected item's bar, a separator) */
+static void panel_band(u16 y, u16 t)
+{
+    VDP_fillTileMapRect(BG_B, PANEL_ATTR(t, FALSE, FALSE), panel_x, y, panel_w, 1);
+}
+
+/* the panel goes: the table back on BG_A, BG_B blank again */
+static void panel_clear(u16 x, u16 y, u16 w, u16 h)
+{
+    table_bg(x - 1, y - 1, (u16)(w + 2), (u16)(h + 2));
+    VDP_fillTileMapRect(BG_B, BLANK_ATTR, x - 1, y - 1, (u16)(w + 2), (u16)(h + 2));
+}
+
+/* sparkles round the frame (sprites, in front of everything): each lives 24 frames - a point, a cross,
+ * a star, a cross, a point - then waits and comes back somewhere else on the frame */
+#define SPARKS 3
+static u16 spark_pos[SPARKS];
+static u16 spark_seed = 0x2F1D;
+static void panel_sparkles(void)
+{
+    static const u8 shape[8] = { 0, 1, 2, 2, 1, 0, 0xFF, 0xFF };   /* 3 frames each */
+    const u16 pw = (u16)((panel_w + 2) * 8), ph = (u16)((panel_h + 2) * 8), per = (u16)(2 * (pw + ph));
+    for (u8 k = 0; k < SPARKS; k++) {
+        const u16 age = (u16)((anim_tick + k * 8) % 24);
+        if (age == 0) { spark_seed = (u16)(spark_seed * 25173u + 13849u); spark_pos[k] = (u16)(spark_seed % per); }
+        const u8 f = shape[age / 3];
+        if (f == 0xFF || spr_n >= 80) continue;
+        u16 p = spark_pos[k];
+        s16 sx, sy;                                    /* a point on the frame's gold line (3 px in) */
+        if (p < pw) { sx = (s16)p; sy = 2; }
+        else if ((p -= pw) < ph) { sx = (s16)(pw - 3); sy = (s16)p; }
+        else if ((p -= ph) < pw) { sx = (s16)(pw - p); sy = (s16)(ph - 3); }
+        else { p -= pw; sx = 2; sy = (s16)(ph - p); }
+        sx += (s16)((panel_x - 1) * 8 - 3); sy += (s16)((panel_y - 1) * 8 - 3);   /* the star's centre on it */
+        VDPSprite *sp = &vdpSpriteCache[spr_n];
+        sp->y = (u16)(sy + 0x80);
+        sp->size_link = (u16)((SPRITE_SIZE(1, 1) << 8) | (spr_n + 1));
+        sp->attribut = TILE_ATTR_FULL(PAL2, TRUE, FALSE, FALSE, tile_panel + PT_SPARK0 + f);
+        sp->x = (u16)(sx + 0x80);
+        spr_n++;
+    }
+}
+
+/* the selected item's glint: its letters in the glowing colour (PAL3 15), a 3-letter band of white
+ * sweeping along them (as the title's important lines do); redrawn every other frame */
+static char glint_text[24];
+static u16 glint_x, glint_y;
+static void glint_set(u16 x, u16 y, const char *t)
+{
+    glint_x = x; glint_y = y;
+    u8 i = 0; while (t[i] && i < sizeof glint_text - 1) { glint_text[i] = t[i]; i++; }
+    glint_text[i] = 0;
+}
+static void glint_tick(void)
+{
+    if (!glint_text[0] || (anim_tick & 1)) return;
+    s16 n = 0; while (glint_text[n]) n++;
+    const s16 at = (s16)(((anim_tick >> 1) % (n + 40)) - 3);   /* across, then a rest */
+    pause_text(glint_x, glint_y, glint_text, TRUE);              /* the whole item glowing ... */
+    s16 a = at < 0 ? 0 : at, b = at + 3 > n ? n : at + 3;
+    if (a >= b) return;
+    char band[4]; u8 k = 0;
+    for (s16 i = a; i < b; i++) band[k++] = glint_text[i];
+    band[k] = 0;
+    pause_text((u16)(glint_x + a), glint_y, band, FALSE);        /* ... and the band in white */
+}
+
 /* the pause menu's items: MUSIC only when player 1's pad opened it */
 enum { PI_RESUME, PI_CONTROLS, PI_PLAYERS, PI_MUSIC, PI_QUIT, PI_MINI };
 #define PI_MAX 6
@@ -1689,25 +1813,25 @@ static const char *pause_note;          /* a line for the pause panel's foot (cl
 static void pause_draw(void)
 {
     char l[PW + 1];
-    VDP_fillTileMapRect(BG_A, BLANK_ATTR, PX, PY, PW, PH);
-    for (u16 i = 0; i < PW; i++) l[i] = '-';
-    l[PW] = 0;
-    pause_text(PX, PY + 1, l, FALSE);
-    pause_text(PX, PY + PH - 1, l, FALSE);
+    panel_draw(PX, PY, PW, PH);
+    panel_band(PY, PT_HEAD);                          /* PAUSED / QUIT THIS GAME? */
+    panel_band(PY + 2, PT_SEP);
     char h[PW + 1];
     snprintf(h, sizeof h, "%s", pause_confirm ? "QUIT THIS GAME?" : "PAUSED");
     u16 hl = 0; while (h[hl]) hl++;
     pause_text((u16)(PX + (PW - hl) / 2), PY, h, TRUE);
     snprintf(h, sizeof h, "%s", game_mode_name(game.cfg.mode));
     hl = 0; while (h[hl]) hl++;
-    pause_text((u16)(PX + (PW - hl) / 2), PY + 2, h, FALSE);
+    pause_text((u16)(PX + (PW - hl) / 2), PY + 1, h, FALSE);
     static const char *const names_main[PI_MAX] = { "RESUME", "CONTROLS", "PLAYERS", "MUSIC", "QUIT TO MENU", "MINI GAMES" };
     static const char *const names_conf[2] = { "NO, KEEP PLAYING", "YES, QUIT" };
     u8 it[PI_MAX];
     const u8 n = pause_confirm ? 2 : pause_items(it);
     for (u8 r = 0; r < n; r++) {
+        const u16 y = (u16)(PY + 4 + r);
         snprintf(l, sizeof l, "%c%s", pause_row == r ? '>' : ' ', pause_confirm ? names_conf[r] : names_main[it[r]]);
-        pause_text(PX + 2, (u16)(PY + 4 + r), l, pause_row == r);
+        if (pause_row == r) { panel_band(y, PT_SEL); glint_set(PX + 2, y, l); }
+        pause_text(PX + 2, y, l, pause_row == r);
     }
     pause_text(PX + 1, PY + 10, pause_confirm ? "STATS: ABANDONED" : pause_note ? pause_note : netplay ? "BOTH CONSOLES WAIT" : "", FALSE);
 }
@@ -1723,7 +1847,7 @@ static bool pm_dirty;                              /* a setting changed: written
 
 static void pm_restore(void)
 {
-    table_bg(MX, MY, MW, MH);
+    panel_clear(MX, MY, MW, MH);
 }
 
 static u8 pm_songs_on(u8 g, u8 *total)             /* g = 0xFF: the whole library */
@@ -1773,11 +1897,12 @@ static void pm_draw(void)
     static const char *const VOL[3] = { "OFF", "LOW", "HIGH" };
     char l[MW + 1], v[16];
     const music_cfg_t *m = &save.mus;
-    VDP_fillTileMapRect(BG_A, BLANK_ATTR, MX, MY, MW, MH);
-    for (u16 i = 0; i < MW; i++) l[i] = '-';
-    l[MW] = 0;
-    pause_text(MX, MY + 1, l, FALSE);
-    pause_text(MX, MY + MH - 3, l, FALSE);
+    glint_text[0] = 0;                                 /* (the music pages draw their own selection) */
+    panel_draw(MX, MY, MW, MH);
+    panel_band(MY, PT_HEAD);
+    panel_band(MY + 1, PT_SEP);
+    panel_band(MY + MH - 3, PT_SEP);
+    (void)l;
     pm_now = music_now();
     if (pm_page == PM_CONTROLS) {
         /* every control, which the HUD no longer lists: buttons in PAL0 (the panels' trim colour) */
@@ -1918,7 +2043,8 @@ static void pause_close(void)
     if (pm_page != PM_NONE) pm_leave();            /* the music pages' bigger panel, and their settings saved */
     paused = FALSE; start_held = 0;
     if (netplay) net_send_pause(&md_net, FALSE);
-    table_bg(PX, PY, PW, PH);
+    glint_text[0] = 0;
+    panel_clear(PX, PY, PW, PH);
 }
 
 static bool mini_open(u16 joy);                    /* the pause menu's MINI GAMES (mini_md.inc) */
@@ -2443,6 +2569,7 @@ static void game_frame(void)
 #endif
     draw_hud();
     hud_glow();
+    if (paused && pm_page == PM_NONE) glint_tick();   /* the pause menu's selected item */
 #ifdef NP_PERF
     u32 ps2 = getSubTick();
 #endif

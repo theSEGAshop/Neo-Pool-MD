@@ -37,10 +37,10 @@ Saves     Left/Right: save slot (1-10), Up/Down: page (overall, fouls + v CPU, g
 Passcode  U D L R A B C: the code (4-6 presses), Start: done (with nothing typed: back)
 Name      D-pad: move on the letter grid, A: type (< deletes, END finishes), B: delete,
           Start: done (saved straight away)
-          C: OPTIONS > MUSIC: VOLUME and SOUND EFFECTS (HIGH / LOW / OFF), PLAY MODE (SEQUENTIAL /
+          OPTIONS > MUSIC: VOLUME and SOUND EFFECTS (HIGH / LOW / OFF), PLAY MODE (SEQUENTIAL /
           RANDOM), PLAY TIMER (1-4 minutes a song), LIBRARY (genres > songs: A or Left/Right switches a
           song ON/OFF, C plays it now). Saved when you leave the screen.
-          C: OPTIONS > MEMORY: DELETE A SAVE (any save but the master), WIPE ALL SAVES; both ask
+          OPTIONS > MEMORY: DELETE A SAVE (any save but the master), WIPE ALL SAVES; both ask
           ARE YOU SURE? and then the master's passcode.
 Pads      Menus: pad 1. In a game each person plays on their own pad, detected at the start:
           one pad: everyone on pad 1; two pads: 2 people P1 pad 1, P2 pad 2; 3: P1+P2 pad 1, P3
@@ -611,3 +611,11 @@ RIGHT (again to turn it off; it never survives a power off). "DEBUG" shows on th
 OPTIONS > LINK TEST and lets the computer take the first seat (P1 locally, each console's first seat on
 LINK PLAY). Without it the first seat is always a person or a guest and CPUs only fill the other seats.
 src/title.c: debug_mode, debug_code(), p1_person(). Test: tests/title/debug_test.c.
+
+## Menu layout notes
+The title's text is placed to the pixel: BG_A is scrolled 2 px down so every line has a gap under the
+header bar; the header (up 4) and the footer rows 25/27 (up 2) use shifted copies of the font to cancel
+it (src/title.c BODY_DROP). Text in the panels must stay within columns 3-34 of a line (the box's
+inside); the header within 6-31 (between the bar's rivets). STATS and OPTIONS are rows of the main menu
+(B and C no longer jump there). The pause menus use a framed panel (src/main.c panel_draw), with a
+glint on the selected item and sparkle sprites round the frame.

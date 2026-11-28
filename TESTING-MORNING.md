@@ -206,3 +206,19 @@ turns it off; power off always does.
 - [ ] LINK PLAY, not debug: each console's first seat only offers a guest or a person's save (no CPU,
       no CPU save); the other seats still can. Debug: the first seat can be a CPU too.
 - PC test: tests/title/debug_test.c (55 checks).
+
+## Menus and the pause panel - 28 Nov 2026 early
+- [ ] Title menus: the header text sits centred in its bar; every line under the bar has a small gap
+      above it (2 px lower than before); the bottom lines (UP/DOWN SELECT, B BACK) haven't moved.
+- [ ] No line pokes past the box on any menu: LINK PLAY, LINK TEST, a CPU save's stats (its level is now
+      on the page label), the player select with long CPU names, the new-save and edit pages.
+- [ ] Save info pages: 3 pages, all inside the box.
+- [ ] MEMORY: the yellow lines never go dark (the flicker now flashes bright instead).
+- [ ] Main menu: B and C do nothing; STATS and OPTIONS open from their own rows.
+- [ ] Pause (hold START): a gold-framed panel with a header band, the selected item on a bar with a
+      white glint running along it, sparkles twinkling round the frame. Up/down moves the bar.
+      CONTROLS / PLAYERS / MUSIC pages and QUIT THIS GAME? use the same panel. Resume: the table comes
+      back cleanly (no frame left behind).
+- [ ] Mini games: the setup / pick / results pages and their own pause use the same panel and
+      sparkles; back in the game nothing is left on screen.
+- PC test: tests/title/debug_test.c (57 checks).

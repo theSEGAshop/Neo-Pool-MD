@@ -30,6 +30,9 @@ void SYS_die(char *e) { printf("SYS_die %s\n", e); }
 void VDP_clearPlane(VDPPlane p, u8 w) { (void)p; (void)w; }
 u8 VDP_loadTileData(const u32 *d, u16 i, u16 n, TransferMethod t) { (void)d; (void)i; (void)n; (void)t; return 1; }
 void VDP_resetSprites(void) {}
+static s16 vscrollA;
+void VDP_setVerticalScroll(VDPPlane p, s16 v) { if (p == BG_A) vscrollA = v; }
+void VDP_setScrollingMode(u16 h, u16 v) { (void)h; (void)v; }
 void VDP_setBackgroundColor(u8 c) { (void)c; }
 void VDP_setHilightShadow(u8 v) { (void)v; }
 void VDP_setPlaneSize(u16 w, u16 h, u8 s) { (void)w; (void)h; (void)s; }

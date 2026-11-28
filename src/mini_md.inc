@@ -105,6 +105,7 @@ static void ms_gfx_mini(void)
 static void ms_table_bg(void)
 {
     table_bg(0, 0, 40, 28);                            /* the table picture (with any reward items on it) */
+    hud_clear();                                       /* and any panel off BG_B (the HUD redraws itself) */
 }
 
 static void ms_enter(bool lead, u16 joy)
@@ -235,9 +236,10 @@ static void ms_remote_from_pool(const net_act_t *a)
 
 /* ------------------------------------------------------------------ panels */
 
-static void ms_panel_clear(void)
+static void ms_panel_clear(void)                     /* the big panel (main.c panel_draw), its header band */
 {
-    VDP_fillTileMapRect(BG_A, BLANK_ATTR, QX, QY, QW, QH);
+    panel_draw(QX, QY, QW, QH);
+    panel_band(QY, PT_HEAD);
 }
 static void ms_centre(u16 y, const char *t, bool hi)
 {
@@ -245,13 +247,7 @@ static void ms_centre(u16 y, const char *t, bool hi)
     if (n > QW) n = QW;
     pause_text((u16)(QX + (QW - n) / 2), y, t, hi);
 }
-static void ms_rule(u16 y)
-{
-    char l[QW + 1];
-    for (u16 i = 0; i < QW; i++) l[i] = '-';
-    l[QW] = 0;
-    pause_text(QX, y, l, FALSE);
-}
+static void ms_rule(u16 y) { panel_band(y, PT_SEP); }
 
 static const char *const lv_name[4] = { "BEGINNER", "EASY", "NORMAL", "PRO" };
 
@@ -373,7 +369,8 @@ static void ms_draw_over(void)
 static void ms_draw_pause(void)
 {
     char l[QW + 1];
-    VDP_fillTileMapRect(BG_A, BLANK_ATTR, 10, 9, 20, 9);
+    panel_draw(10, 9, 20, 9);
+    panel_band(9, PT_HEAD);
     ms_centre(9, "PAUSED", TRUE);
     static const char *const it_lead[3] = { "RESUME", "END THIS GAME", "BACK TO POOL" };
     static const char *const it_follow[2] = { "RESUME", "QUIT TO MENU" };
@@ -466,7 +463,7 @@ static void ms_draw_aim(int s, bool locked)
 static void ms_draw_sprites(void)
 {
     spr_n = 0;
-    if (ms != MS_PLAY || ms_paused) { spr_end(); return; }   /* a panel is up: no balls over it */
+    if (ms != MS_PLAY || ms_paused) { panel_sparkles(); spr_end(); return; }   /* a panel is up: sparkles, no balls */
     s16 sx[NUM_BALLS], sy[NUM_BALLS];
     bool on[NUM_BALLS];
     /* markers */
