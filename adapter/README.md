@@ -118,20 +118,4 @@ console A --port 2-- adapter A ==Wi-Fi== public MQTT server ==Wi-Fi== adapter B 
 - Servers: EMQX `broker.emqx.io` (the default) or HiveMQ `broker.hivemq.com`, chosen under More settings.
   Both players must use the same one; changing it means making the adapter file again.
 
-## Building the firmware and putting the page online
 
-GitHub does it (`.github/workflows/adapter.yml`): every push that touches the adapter or the link code
-builds `npl_adapter.uf2` (the run's artifact) and the browser emulator, runs the tests and publishes the
-page with the firmware, the emulator and the game (`web/neopool.bin`, if it's there) next to it on GitHub Pages (in the repository's Settings > Pages, set Source to "GitHub Actions" once).
-A tag `adapter-v1`, `adapter-v2`... also makes a release. By hand, with the Pico SDK 2.x and an Arm
-compiler: `cmake -S adapter/pico -B build -DPICO_BOARD=pico2_w && cmake --build build`.
-
-## Tests (on a PC)
-
-- `tests/adapter_test.c` - two consoles playing whole games (9-ball 1+1, killer 2+2) through two simulated
-  adapters and a server that loses, repeats and reorders messages; a console arriving 20 s late; both set
-  to HOST (never linked); the server dropping mid-game (lost on both, not counted). Build line at the top.
-- `tests/emu_test.c`, `tests/emu_wasm_test.mjs`, `tests/web_ui_test.py` - the browser version (`emu/README.md`)
-- `node tests/web_test.mjs` - the page's lobby (two to five players, challenges, pairing, reloads, last
-  wills, a server outage) against a test server; the settings block checked against `pico/config.h`
-  through `tests/config_check.c`; the UF2 builder.
