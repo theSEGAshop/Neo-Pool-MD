@@ -35,6 +35,7 @@
 #define PIN_D0     2                     /* GP2-GP5: D0-D3 */
 #define PIN_PEER   6                     /* the console's strobe (its TR, pin 9) */
 #define PIN_OURS   7                     /* our strobe, to the console's TH (pin 7) */
+#define PIN_LED    8                     /* optional external LED (pin 11, through a resistor to GND): copies the built-in one */
 #define PREFIX     "neopoolmd/v1/"
 
 /* ---------------- the rings between the cores ---------------- */
@@ -247,7 +248,7 @@ static void mq_start(void)
     else if (e != ERR_INPROGRESS) mq_drop();
 }
 
-static void led(bool on) { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on); }
+static void led(bool on) { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on); gpio_put(PIN_LED, on); }
 
 static void led_frame(bool wifi)
 {
@@ -272,6 +273,9 @@ int main(void)
     gpio_set_dir_in_masked(all);
     gpio_put_masked(all, 0);
     for (int p = PIN_D0; p <= PIN_OURS; p++) gpio_disable_pulls(p);
+    gpio_init(PIN_LED);                                /* the external LED: an output, off (fine with nothing fitted) */
+    gpio_set_dir(PIN_LED, GPIO_OUT);
+    gpio_put(PIN_LED, 0);
     multicore_launch_core1(core1_main);                /* the console is looked after from now on */
 
     if (cyw43_arch_init()) for (;;) tight_loop_contents();

@@ -46,11 +46,20 @@ pin 7  TH  ------------------ HV6 | LV6 ------------- GP7  (pin 10)   our strobe
 pin 5  +5V ------------------ HV  (the shifter's 5 V side, reference only)
                               LV  ------------------- 3V3(OUT) (pin 36)
 pin 8  GND ------------------ GND ------------------- GND  (pin 3 or 8)
-pin 6  TL  not connected
+pin 6  TL  not connected (leave it unwired at both ends)
 ```
 
-- **Power the Pico from USB.** Never join the console's +5V to the Pico's VBUS or VSYS: two supplies
-  must not feed each other, and the Pico W's Wi-Fi draws more than the controller port is meant to give.
+- **Six signal lines only:** D0-D3, TR and TH. TL (pin 6) is not used by this adapter; TR is the
+  console's strobe (the Pico reads it), TH is the adapter's strobe (the Pico pulls it). Neither is a clock.
+  The pins are fixed in `pico/main.c` (`PIN_D0` 2, `PIN_PEER` 6, `PIN_OURS` 7). Spare shifter channels
+  stay unconnected.
+- **Power the Pico from USB only.** Never join the console's +5V to the Pico's VBUS or VSYS, not even
+  through a diode: two supplies must not feed each other, and the Pico W's Wi-Fi draws more than the
+  controller port is meant to give. The console's +5V goes to the shifter's HV pin and nowhere else.
+- Don't leave the Pico powered on USB for long with the console switched off: the shifter can leak a
+  little 3.3 V back into the unpowered console's I/O chip.
+- **Port 2 only.** The game's link code uses port 2 ($A10005 / $A1000B), where the link cable goes. Wiring
+  to the Model 1 internal EXT port would need game changes and isn't supported.
 - Like the consoles, the adapter only ever pulls a line low or lets it go; it never drives one high.
   The level shifter keeps the console's 5 V off the Pico's 3.3 V pins.
 - The adapter does not answer the TH select line, so the game's pad check sees it as a link partner, and
@@ -118,4 +127,20 @@ console A --port 2-- adapter A ==Wi-Fi== public MQTT server ==Wi-Fi== adapter B 
 - Servers: EMQX `broker.emqx.io` (the default) or HiveMQ `broker.hivemq.com`, chosen under More settings.
   Both players must use the same one; changing it means making the adapter file again.
 
+## Building the firmware and putting the page online
 
+GitHub does it (`.github/workflows/adapter.yml`): every push that touches the adapter or the link code
+builds `npl_adapter.uf2` (the run's artifact) and the browser emulator, runs the tests and publishes the
+page with the firmware, the emulator and the game (`web/neopool.bin`, if it's there) next to it on GitHub Pages (in the repository's Settings > Pages, set Source to "GitHub Actions" once).
+A tag `adapter-v1`, `adapter-v2`... also makes a release. By hand, with the Pico SDK 2.x and an Arm
+compiler: `cmake -S adapter/pico -B build -DPICO_BOARD=pico2_w && cmake --build build`.
+
+## Tests (on a PC)
+
+- `tests/adapter_test.c` - two consoles playing whole games (9-ball 1+1, killer 2+2) through two simulated
+  adapters and a server that loses, repeats and reorders messages; a console arriving 20 s late; both set
+  to HOST (never linked); the server dropping mid-game (lost on both, not counted). Build line at the top.
+- `tests/emu_test.c`, `tests/emu_wasm_test.mjs`, `tests/web_ui_test.py` - the browser version (`emu/README.md`)
+- `node tests/web_test.mjs` - the page's lobby (two to five players, challenges, pairing, reloads, last
+  wills, a server outage) against a test server; the settings block checked against `pico/config.h`
+  through `tests/config_check.c`; the UF2 builder.

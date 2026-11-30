@@ -1,0 +1,1139 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neo-Pool Link</title>
+<style>
+:root {
+  --felt: #0D3A2B; --felt-lit: #145A41; --rail: #4A2616; --rail-lit: #6B3A22;
+  --chalk: #5BA6E0; --ivory: #F2ECDD; --ivory-dim: #BFB8A6; --one: #F4B400; --three: #C8102E;
+  --head: "Bahnschrift", "Bahnschrift SemiCondensed", "DIN Alternate", "Arial Narrow", sans-serif;
+  --body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--rail); }
+body {
+  margin: 0; min-height: 100vh; padding: clamp(10px, 2.2vw, 26px);
+  font: 16px/1.5 var(--body); color: var(--ivory);
+  background:
+    repeating-linear-gradient(92deg, rgba(0,0,0,.10) 0 2px, transparent 2px 9px),
+    linear-gradient(180deg, var(--rail-lit), var(--rail));
+}
+.frame {
+  max-width: 1180px; margin: 0 auto; border-radius: 22px; overflow: hidden;
+  background: radial-gradient(ellipse at 60% 40%, var(--felt-lit), var(--felt) 70%);
+  box-shadow: inset 0 0 0 3px rgba(0,0,0,.35), inset 0 18px 40px rgba(0,0,0,.35), 0 10px 30px rgba(0,0,0,.45);
+}
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 26px 32px 10px; }
+h1 { margin: 0; font: 600 clamp(30px, 4.6vw, 52px)/1 var(--head); letter-spacing: .01em; font-stretch: condensed; }
+h1 span.md { color: var(--chalk); }
+.byline { color: var(--ivory-dim); font-size: 14px; }
+.conn { font: 500 15px var(--head); display: flex; align-items: center; gap: 8px; }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: #777; box-shadow: 0 0 0 2px rgba(0,0,0,.25); }
+.dot.on { background: #48D17A; } .dot.off { background: var(--three); }
+main { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; gap: 26px; padding: 14px 32px 32px; }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; } header { padding: 20px 20px 6px; } main { padding: 10px 18px 22px; } }
+h2 { margin: 0 0 4px; font: 600 24px/1.15 var(--head); display: flex; gap: 12px; align-items: center; }
+h2 .num { width: 30px; height: 30px; border-radius: 50%; display: inline-grid; place-items: center; flex: none;
+  font: 700 16px var(--head); color: #1a1a1a; background: radial-gradient(circle at 35% 30%, #fff 0 20%, var(--ivory) 22%); }
+h2 .num.two { background: #1F4FA5; color: var(--ivory); }
+p { margin: 6px 0 12px; } .quiet { color: var(--ivory-dim); font-size: 14px; }
+.setup { background: rgba(0,0,0,.22); border-radius: 14px; padding: 20px; }
+label { display: block; font-size: 14px; color: var(--ivory-dim); margin: 12px 0 4px; }
+input, select { width: 100%; padding: 9px 11px; font: 16px var(--body); color: var(--ivory);
+  background: rgba(0,0,0,.32); border: 1px solid rgba(242,236,221,.25); border-radius: 8px; }
+input:focus-visible, select:focus-visible, button:focus-visible, .ball:focus-visible { outline: 3px solid var(--chalk); outline-offset: 2px; }
+.row { display: flex; gap: 8px; align-items: end; } .row > * { flex: 1; } .row > .narrow { flex: 0 0 96px; }
+button { font: 600 16px var(--head); letter-spacing: .02em; padding: 10px 16px; border-radius: 999px; border: 0; cursor: pointer;
+  color: #1b1405; background: var(--one); box-shadow: 0 2px 0 rgba(0,0,0,.35); }
+button.plain { background: transparent; color: var(--ivory); box-shadow: inset 0 0 0 1px rgba(242,236,221,.45); }
+button.red { background: var(--three); color: var(--ivory); }
+button:disabled { opacity: .45; cursor: default; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.idline { font: 500 15px var(--head); margin-top: 12px; color: var(--ivory-dim); }
+.idline b { color: var(--ivory); letter-spacing: .08em; }
+.note { margin-top: 12px; font-size: 14px; color: var(--ivory-dim); min-height: 1.5em; }
+.note.err { color: #FF9B8A; }
+details { margin-top: 12px; font-size: 14px; color: var(--ivory-dim); } summary { cursor: pointer; }
+
+/* the table: players are balls on the felt */
+.table { position: relative; min-height: 420px; border-radius: 16px; padding: 20px 22px 26px;
+  background: radial-gradient(ellipse at 50% 45%, #1A6B4D 0%, var(--felt-lit) 45%, #0F4532 100%);
+  box-shadow: inset 0 0 0 10px #3B1E11, inset 0 0 0 13px rgba(0,0,0,.4), inset 0 8px 28px rgba(0,0,0,.45); }
+.table::before, .table::after { content: ""; position: absolute; width: 30px; height: 30px; border-radius: 50%; background: #070b09;
+  top: 4px; left: 4px; box-shadow: calc(100% + 0px) 0 0 #070b09; }
+.pocket { position: absolute; width: 26px; height: 26px; border-radius: 50%; background: #060a08; box-shadow: inset 0 3px 6px #000; }
+.p-tl { top: 2px; left: 2px; } .p-tr { top: 2px; right: 2px; } .p-bl { bottom: 2px; left: 2px; } .p-br { bottom: 2px; right: 2px; }
+.p-tm { top: -2px; left: calc(50% - 13px); } .p-bm { bottom: -2px; left: calc(50% - 13px); }
+.table::before, .table::after { display: none; }
+.table h2 { padding: 8px 10px 0; }
+.table > .quiet { padding: 0 10px; }
+.balls { display: flex; flex-wrap: wrap; gap: 26px 30px; padding: 26px 14px 8px; align-items: flex-start; }
+.ball { all: unset; cursor: pointer; display: grid; justify-items: center; gap: 8px; width: 112px; text-align: center; }
+.ball .sphere { width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; position: relative;
+  box-shadow: inset -8px -10px 18px rgba(0,0,0,.45), 0 6px 10px rgba(0,0,0,.4); transition: transform .15s; }
+.ball .sphere::after { content: ""; position: absolute; top: 12px; left: 16px; width: 18px; height: 12px; border-radius: 50%; background: rgba(255,255,255,.55); filter: blur(1px); }
+.ball .disc { width: 36px; height: 36px; border-radius: 50%; background: var(--ivory); color: #121212; display: grid; place-items: center; font: 700 17px var(--head); }
+.ball .who { font: 600 16px/1.15 var(--head); color: var(--ivory); max-width: 112px; overflow-wrap: anywhere; }
+.ball .what { font-size: 13px; color: var(--ivory-dim); }
+.ball:hover .sphere, .ball:focus-visible .sphere { transform: translateY(-3px); }
+.ball[aria-disabled="true"] { cursor: default; opacity: .55; } .ball[aria-disabled="true"]:hover .sphere { transform: none; }
+.empty { padding: 50px 14px; color: var(--ivory-dim); max-width: 48ch; }
+.panel { margin: 18px 10px 0; padding: 16px 18px; border-radius: 12px; background: rgba(0,0,0,.30); max-width: 64ch; }
+.panel h3 { margin: 0 0 4px; font: 600 20px var(--head); }
+.panel .actions { margin-top: 10px; }
+.cue-in { animation: cue .5s ease-out; }
+@keyframes cue { from { transform: translateX(-14px); opacity: .2; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cue-in { animation: none; } .ball .sphere { transition: none; } }
+.playon { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 4px; }
+.playon label { margin: 0; cursor: pointer; position: relative; }
+.playon input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; padding: 0; }
+.playon span { display: block; padding: 10px 12px; border-radius: 10px; font: 600 16px/1.2 var(--head); color: var(--ivory);
+  box-shadow: inset 0 0 0 1px rgba(242,236,221,.3); background: rgba(0,0,0,.18); }
+.playon small { display: block; font: 13px var(--body); color: var(--ivory-dim); margin-top: 2px; }
+.playon input:checked + span { background: var(--one); color: #1b1405; box-shadow: none; }
+.playon input:checked + span small { color: #4a3a10; }
+.playon input:focus-visible + span { outline: 3px solid var(--chalk); outline-offset: 2px; }
+.keys { border-collapse: collapse; margin: 6px 0 10px; font-size: 14px; }
+.keys th { text-align: left; font: 600 14px var(--head); padding: 3px 18px 3px 0; color: var(--ivory); }
+.keys td { color: var(--ivory-dim); padding: 3px 0; }
+.screen { grid-column: 1 / -1; }
+.tv { position: relative; background: #050806; border-radius: 18px; padding: 14px; box-shadow: inset 0 0 0 3px #222, 0 8px 22px rgba(0,0,0,.45);
+  display: grid; place-items: center; }
+.tv canvas { width: min(100%, 800px); aspect-ratio: 4 / 3; image-rendering: pixelated; background: #000; border-radius: 6px; display: block; }
+.tv .power { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+.tvnote { position: absolute; bottom: 22px; left: 0; right: 0; text-align: center; color: var(--ivory-dim); font-size: 14px; pointer-events: none; }
+.tvbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font: 500 15px var(--head); }
+.tvbar .grow { flex: 1; }
+.led { width: 11px; height: 11px; border-radius: 50%; background: #333; box-shadow: 0 0 0 2px rgba(0,0,0,.3); }
+.led.on { background: #48D17A; box-shadow: 0 0 8px #48D17A; } .led.mid { background: var(--one); } .led.low { background: #7a5a10; }
+button.small { padding: 6px 12px; font-size: 14px; }
+label.rom { position: relative; display: inline-block; margin: 0; padding: 6px 12px; border-radius: 999px; font: 600 14px var(--head); color: var(--ivory); cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(242,236,221,.45); }
+label.rom input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+label.rom:focus-within { outline: 3px solid var(--chalk); outline-offset: 2px; }
+.tv:fullscreen canvas { width: auto; height: 100vh; }
+.rewards { grid-column: 1 / -1; background: rgba(0,0,0,.22); border-radius: 14px; padding: 20px; }
+h2 .num.three { background: #C8102E; color: var(--ivory); }
+.rsave { margin: 14px 0 6px; font: 600 18px var(--head); }
+.rlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; margin: 0; padding: 0; list-style: none; }
+.rlist li { font-size: 14px; color: var(--ivory-dim); padding: 4px 0 4px 26px; position: relative; }
+.rlist li::before { content: ""; position: absolute; left: 4px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: #333; }
+.rlist li.got { color: var(--ivory); } .rlist li.got::before { background: var(--one); box-shadow: 0 0 6px var(--one); }
+.rlist li.new { color: var(--ivory); font-weight: 600; } .rlist li.new::before { background: #48D17A; box-shadow: 0 0 8px #48D17A; }
+.rlist li small { display: block; color: var(--ivory-dim); font-weight: 400; }
+footer { padding: 0 32px 24px; font-size: 13px; color: var(--ivory-dim); }
+footer a { color: var(--chalk); }
+</style>
+</head>
+<body>
+<div class="frame">
+  <header>
+    <div>
+      <h1>Neo-Pool <span class="md">MD</span> Link</h1>
+      <div class="byline">Play Neo-Pool on two Mega Drives over the internet, by theSEGAshop</div>
+    </div>
+    <div class="conn" role="status"><span class="dot" id="srvDot"></span><span id="srvText">Connecting to the lobby...</span></div>
+  </header>
+  <main>
+    <section class="setup" aria-labelledby="h-setup">
+      <h2 id="h-setup"><span class="num">1</span>How you play</h2>
+      <div class="playon" role="radiogroup" aria-label="Play on">
+        <label><input type="radio" name="playon" value="md" id="pMd" checked><span>Mega Drive<small>with a Pico adapter</small></span></label>
+        <label><input type="radio" name="playon" value="web" id="pWeb"><span>This browser<small>the game runs here</small></span></label>
+      </div>
+      <label for="fName">Your name</label>
+      <input id="fName" maxlength="16" autocomplete="nickname" placeholder="ACE">
+      <div id="webSetup" hidden>
+        <p class="quiet">Neo-Pool runs in this page, with a link adapter built in. Players on a Mega Drive and players in a browser can play each other.</p>
+        <table class="keys" aria-label="Controls">
+          <tr><th>D-pad</th><td>arrow keys</td></tr>
+          <tr><th>A B C</th><td>Z X C</td></tr>
+          <tr><th>Start</th><td>Enter</td></tr>
+        </table>
+        <p class="quiet">A game controller works too: plug it in and press a button.</p>
+        <div class="idline">Browser adapter ID <b id="vaidText">--------</b></div>
+      </div>
+      <div id="mdSetup">
+      <p class="quiet">Set up your Pico 2 W once. Your Wi-Fi password goes into the adapter's file only: it is not stored here or sent anywhere.</p>
+      <label for="fSsid">Wi-Fi name</label>
+      <input id="fSsid" maxlength="32" autocomplete="off">
+      <label for="fPass">Wi-Fi password</label>
+      <input id="fPass" type="password" maxlength="64" autocomplete="new-password">
+      <div class="idline">Adapter ID <b id="aidText">--------</b></div>
+      <div class="actions">
+        <button id="bMake">Make my adapter file</button>
+        <button class="plain" id="bWrite" hidden>Write it to the Pico</button>
+      </div>
+      <div class="note" id="setupNote" role="status"></div>
+      <details>
+        <summary>How to put it on the adapter</summary>
+        <p>Hold the Pico's BOOTSEL button while you plug it into this PC. It opens like a USB stick named RP2350. Drag the file onto it (or use "Write it to the Pico" in Chrome or Edge). The Pico restarts by itself.</p>
+        <p>Its light then shows how it's doing: a blink every 2 seconds means it's ready, and you can pair it here.</p>
+      </details>
+      <details>
+        <summary>More settings</summary>
+        <label for="fAid">Adapter ID (use the ID of an adapter you set up on another computer)</label>
+        <div class="row"><input id="fAid" maxlength="8" spellcheck="false"><button class="plain narrow" id="bNewAid" type="button">New</button></div>
+        <label for="fBroker">Message server</label>
+        <select id="fBroker"></select>
+        <label for="fFw">Firmware file (if the page can't load npl_adapter.uf2 by itself)</label>
+        <input id="fFw" type="file" accept=".uf2">
+      </details>
+      </div>
+    </section>
+
+    <section class="table" aria-labelledby="h-table">
+      <span class="pocket p-tl"></span><span class="pocket p-tr"></span><span class="pocket p-bl"></span><span class="pocket p-br"></span><span class="pocket p-tm"></span><span class="pocket p-bm"></span>
+      <h2 id="h-table"><span class="num two">2</span>Find a player</h2>
+      <p class="quiet" id="myAdapterLine">Your adapter: not seen yet.</p>
+      <div id="panel"></div>
+      <div class="balls" id="balls" aria-live="polite"></div>
+    </section>
+
+    <section class="rewards" aria-labelledby="h-rewards">
+      <h2 id="h-rewards"><span class="num three">3</span>Rewards</h2>
+      <p class="quiet">Every save earns table colours, skins, cues and carpets by reaching milestones. Press the button, then on the Mega Drive (or the game below) open <b>Options &gt; REWARDS</b>. The page reads your saves' stats and sends whatever they've earned. Choose them in the game: a save &gt; <b>MY ITEMS</b>.</p>
+      <div class="actions">
+        <button id="bGift" type="button">Send my rewards</button>
+        <button class="plain" id="bGiftStop" type="button" hidden>Stop</button>
+        <label class="plain small rom">Load an item file<input id="fItem" type="file" accept=".npitem,application/json"></label>
+      </div>
+      <div class="note" id="giftNote" role="status"></div>
+      <div id="giftSaves"></div>
+    </section>
+
+    <section class="screen" id="screenSec" aria-label="Neo-Pool" hidden>
+      <div class="tv">
+        <canvas id="emuCanvas" width="320" height="224"></canvas>
+        <button class="power" id="bPower" type="button">Switch on</button>
+        <div class="tvnote" id="emuNote" role="status"></div>
+      </div>
+      <div class="tvbar">
+        <span class="led" id="vLed" title="The browser adapter's light"></span><span id="vText">Adapter: off</span>
+        <span class="grow"></span>
+        <button class="plain small" id="bMute" type="button" aria-pressed="false">Sound on</button>
+        <button class="plain small" id="bReset" type="button">Reset</button>
+        <button class="plain small" id="bFull" type="button">Full screen</button>
+        <label class="plain small rom">Game file<input id="fRom" type="file" accept=".bin,.md,.gen"></label>
+      </div>
+    </section>
+  </main>
+  <footer>Players and moves pass through a free public message server, where others could see them. Use a name you're happy to share. Your Wi-Fi details never leave your adapter.
+    <br>The browser version runs on <a href="https://github.com/ekeeke/Genesis-Plus-GX">Genesis Plus GX</a> by Charles MacDonald and Eke-Eke (free for non-commercial use).</footer>
+</div>
+
+<script src="npl_items.js"></script>
+<script id="core">
+/* ---- the page's logic, kept apart from the page so it can be tested (tests/web_test.mjs) ---- */
+var NPL = (function () {
+  "use strict";
+  var PREFIX = "neopoolmd/v1/";
+  var BROKERS = {
+    emqx:   { name: "EMQX public (broker.emqx.io)", wss: "wss://broker.emqx.io:8084/mqtt", host: "broker.emqx.io", port: 1883 },
+    hivemq: { name: "HiveMQ public (broker.hivemq.com)", wss: "wss://broker.hivemq.com:8884/mqtt", host: "broker.hivemq.com", port: 1883 }
+  };
+  var enc = new TextEncoder(), dec = new TextDecoder();
+  function utf8(s) { return enc.encode(s); }
+  function rand(n, abc) {
+    var a = new Uint8Array(n), s = "";
+    crypto.getRandomValues(a);
+    for (var i = 0; i < n; i++) s += abc[a[i] % abc.length];
+    return s;
+  }
+  function newAdapterId() { return rand(8, "0123456789abcdef"); }
+  function newRoom() { return rand(10, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"); }
+  function newUid() { return rand(12, "abcdefghijkmnpqrstuvwxyz23456789"); }
+
+  /* ---- a small MQTT 3.1.1 client over a WebSocket ---- */
+  function topicMatch(filter, topic) {
+    var f = filter.split("/"), t = topic.split("/");
+    for (var i = 0; i < f.length; i++) {
+      if (f[i] === "#") return true;
+      if (i >= t.length) return false;
+      if (f[i] !== "+" && f[i] !== t[i]) return false;
+    }
+    return f.length === t.length;
+  }
+  function Mqtt(WS) {
+    this.WS = WS; this.ws = null; this.buf = new Uint8Array(0); this.pid = 1; this.connected = false;
+    this.onconnect = function () {}; this.onclose = function () {}; this.onmessage = function () {};
+  }
+  function lenBytes(n) { var o = []; do { var b = n % 128; n = Math.floor(n / 128); o.push(n > 0 ? b | 128 : b); } while (n > 0); return o; }
+  function str(s) { var b = typeof s === "string" ? utf8(s) : s; return [b.length >> 8, b.length & 255].concat(Array.from(b)); }
+  function packet(type, body) { return new Uint8Array([type].concat(lenBytes(body.length), body)); }
+  Mqtt.prototype.connect = function (url, o) {
+    var self = this;
+    var ws = this.ws = new this.WS(url, "mqtt");
+    ws.binaryType = "arraybuffer";
+    ws.onopen = function () {
+      var flags = 0x02, body = [0, 4, 77, 81, 84, 84, 4];
+      if (o.will) flags |= 0x04 | ((o.will.qos || 0) << 3) | (o.will.retain ? 0x20 : 0);
+      body.push(flags, (o.keepalive || 30) >> 8, (o.keepalive || 30) & 255);
+      body = body.concat(str(o.clientId));
+      if (o.will) body = body.concat(str(o.will.topic), str(typeof o.will.payload === "string" ? utf8(o.will.payload) : o.will.payload));
+      ws.send(packet(0x10, body));
+      self.ping = setInterval(function () { if (self.connected) self.raw(new Uint8Array([0xC0, 0])); }, ((o.keepalive || 30) * 1000) / 2);
+    };
+    ws.onmessage = function (ev) {
+      var d = new Uint8Array(ev.data), b = new Uint8Array(self.buf.length + d.length);
+      b.set(self.buf); b.set(d, self.buf.length); self.buf = b;
+      self.parse();
+    };
+    ws.onclose = function () { clearInterval(self.ping); var was = self.connected; self.connected = false; self.onclose(was); };
+    ws.onerror = function () {};
+  };
+  Mqtt.prototype.raw = function (p) { try { if (this.ws && this.ws.readyState === 1) this.ws.send(p); } catch (e) {} };
+  Mqtt.prototype.parse = function () {
+    for (;;) {
+      var b = this.buf; if (b.length < 2) return;
+      var mul = 1, len = 0, i = 1, c;
+      do { if (i >= b.length) return; c = b[i++]; len += (c & 127) * mul; mul *= 128; } while (c & 128);
+      if (b.length < i + len) return;
+      var type = b[0] >> 4, flags = b[0] & 15, body = b.subarray(i, i + len);
+      this.buf = b.slice(i + len);
+      if (type === 2) { if (body[1] === 0) { this.connected = true; this.onconnect(); } else this.ws.close(); }
+      else if (type === 3) {
+        var tl = (body[0] << 8) | body[1], topic = dec.decode(body.subarray(2, 2 + tl)), at = 2 + tl, qos = (flags >> 1) & 3;
+        if (qos > 0) { this.raw(new Uint8Array([0x40, 2, body[at], body[at + 1]])); at += 2; }
+        this.onmessage(topic, body.slice(at), (flags & 1) === 1);
+      }
+    }
+  };
+  Mqtt.prototype.subscribe = function (filter) {
+    var id = this.pid = (this.pid % 65535) + 1;
+    this.raw(packet(0x82, [id >> 8, id & 255].concat(str(filter), [0])));
+  };
+  Mqtt.prototype.unsubscribe = function (filter) {
+    var id = this.pid = (this.pid % 65535) + 1;
+    this.raw(packet(0xA2, [id >> 8, id & 255].concat(str(filter))));
+  };
+  Mqtt.prototype.publish = function (topic, payload, retain) {
+    var p = typeof payload === "string" ? utf8(payload) : (payload || new Uint8Array(0));
+    this.raw(packet(0x30 | (retain ? 1 : 0), str(topic).concat(Array.from(p))));
+  };
+  Mqtt.prototype.close = function (clean) {
+    if (clean) this.raw(new Uint8Array([0xE0, 0]));
+    try { this.ws.close(); } catch (e) {}
+  };
+
+  /* ---- the adapter's settings block and its UF2 (adapter/pico/config.h) ---- */
+  var CONFIG_MAGIC = 0x414C504E, CONFIG_VERSION = 2, FLASH = 0x10000000;
+  var CONFIG_ADDR = FLASH + 4 * 1024 * 1024 - 4096, CONFIG_SIZE = 204;
+  function configBlock(c) {
+    var b = new Uint8Array(256).fill(0xFF), v = new DataView(b.buffer);
+    b.fill(0, 0, CONFIG_SIZE);
+    v.setUint32(0, CONFIG_MAGIC, true); b[4] = CONFIG_VERSION;
+    function put(off, n, s) { var u = utf8(s || ""); b.set(u.subarray(0, n - 1), off); }
+    put(8, 33, c.ssid); put(41, 65, c.pass); put(106, 64, c.broker);
+    v.setUint16(170, c.port || 1883, true);
+    put(172, 9, c.id); put(181, 17, c.name);
+    var sum = 0; for (var i = 0; i < 200; i++) sum = (sum + b[i]) >>> 0;
+    v.setUint32(200, sum, true);
+    return b;
+  }
+  var UF2_M0 = 0x0A324655, UF2_M1 = 0x9E5D5157, UF2_END = 0x0AB16F30, UF2_FAMILY = 0x2000, RP2350_ARM_S = 0xE48BFF59;
+  function uf2Blocks(data) {
+    if (data.length % 512) throw new Error("That isn't a UF2 file.");
+    var out = [];
+    for (var o = 0; o < data.length; o += 512) {
+      var v = new DataView(data.buffer, data.byteOffset + o, 512);
+      if (v.getUint32(0, true) !== UF2_M0 || v.getUint32(4, true) !== UF2_M1 || v.getUint32(508, true) !== UF2_END) throw new Error("That isn't a UF2 file.");
+      var size = v.getUint32(16, true);
+      out.push({ flags: v.getUint32(8, true), addr: v.getUint32(12, true), size: size, no: v.getUint32(20, true),
+                 num: v.getUint32(24, true), fam: v.getUint32(28, true), data: data.slice(o + 32, o + 32 + size) });
+    }
+    return out;
+  }
+  function uf2Pack(blocks) {
+    var out = new Uint8Array(blocks.length * 512);
+    blocks.forEach(function (b, k) {
+      var v = new DataView(out.buffer, k * 512, 512);
+      v.setUint32(0, UF2_M0, true); v.setUint32(4, UF2_M1, true); v.setUint32(8, b.flags, true); v.setUint32(12, b.addr, true);
+      v.setUint32(16, b.data.length, true); v.setUint32(20, b.no, true); v.setUint32(24, b.num, true); v.setUint32(28, b.fam, true);
+      out.set(b.data, k * 512 + 32); v.setUint32(508, UF2_END, true);
+    });
+    return out;
+  }
+  function buildUf2(firmware, page) {
+    var blocks = uf2Blocks(firmware);
+    if (!blocks.some(function (b) { return (b.flags & UF2_FAMILY) && b.fam === RP2350_ARM_S; }))
+      throw new Error("That firmware isn't for the Pico 2 W. Use npl_adapter.uf2.");
+    var main = blocks.filter(function (b) { return b.fam === RP2350_ARM_S && !(b.addr >= CONFIG_ADDR && b.addr < CONFIG_ADDR + 4096); });
+    if (!main.length) throw new Error("That UF2 has no firmware in it.");
+    if (Math.max.apply(null, main.map(function (b) { return b.addr + b.size; })) > CONFIG_ADDR) throw new Error("That firmware is too big for the adapter.");
+    main.push({ flags: UF2_FAMILY, addr: CONFIG_ADDR, size: 256, no: 0, num: 0, fam: RP2350_ARM_S, data: page });
+    main.forEach(function (b, i) { b.no = i; b.num = main.length; });
+    return uf2Pack(blocks.filter(function (b) { return b.fam !== RP2350_ARM_S; }).concat(main));
+  }
+
+  /* ---- the lobby: who's here, challenges, pairing two adapters into a room ---- */
+  function Lobby(o) {
+    this.o = o; this.WS = o.WebSocket; this.now = o.now || Date.now;
+    this.uid = o.uid; this.name = o.name || "PLAYER"; this.aid = o.aid; this.kind = o.kind === "web" ? "web" : "md";
+    this.players = new Map();      // uid -> { name, aid, busy, seen }
+    this.invitesIn = new Map();    // uid -> { name, aid, room }
+    this.inviteOut = null;         // { to, name, room }
+    this.room = "";                // this adapter's room, as the server has it
+    this.peer = o.peer || null;    // { uid, name, aid }
+    this.adapter = "unknown"; this.peerAdapter = "unknown";
+    this.connected = false; this.onchange = o.onchange || function () {}; this.onevent = o.onevent || function () {};
+    this.timers = [];
+  }
+  Lobby.prototype.t = function (k) { return PREFIX + k; };
+  Lobby.prototype.start = function () {
+    var self = this;
+    this.stopped = false;
+    var m = this.m = new Mqtt(this.WS);
+    m.onconnect = function () {
+      self.connected = true; self.retry = 1000;
+      m.subscribe(self.t("lobby/+"));
+      m.subscribe(self.t("inbox/" + self.uid));
+      if (self.aid) { m.subscribe(self.t("adapter/" + self.aid + "/status")); m.subscribe(self.t("adapter/" + self.aid + "/room")); }
+      if (self.peer && self.peer.aid) m.subscribe(self.t("adapter/" + self.peer.aid + "/status"));
+      self.announce();
+      self.onchange();
+    };
+    m.onclose = function () {
+      self.connected = false; self.onchange();
+      if (!self.stopped) self.timers.push(setTimeout(function () { self.start(); }, self.retry = Math.min((self.retry || 1000) * 2, 30000)));
+    };
+    m.onmessage = function (topic, p, retained) { self.got(topic, p, retained); };
+    m.connect(this.o.url, { clientId: "npl-web-" + this.uid + "-" + rand(4, "0123456789abcdef"), keepalive: 30,
+                            will: { topic: this.t("lobby/" + this.uid), payload: "", retain: true } });
+    if (!this.ticking) {
+      this.ticking = true;
+      this.timers.push(setInterval(function () { if (self.connected) self.announce(); self.prune(); }, this.o.refreshMs || 30000));
+    }
+  };
+  Lobby.prototype.stop = function () {
+    this.stopped = true;
+    this.timers.forEach(function (t) { clearTimeout(t); clearInterval(t); });
+    this.timers = []; this.ticking = false;
+    if (this.m) { if (this.connected) this.m.publish(this.t("lobby/" + this.uid), "", true); this.m.close(true); }
+  };
+  Lobby.prototype.announce = function () {
+    if (!this.m || !this.connected) return;
+    this.m.publish(this.t("lobby/" + this.uid), JSON.stringify({ v: 1, n: this.name, a: this.aid || "", b: this.room ? 1 : 0, k: this.kind, t: this.now() }), true);
+  };
+  Lobby.prototype.prune = function () {
+    var cut = this.now() - (this.o.staleMs || 95000), changed = false, self = this;
+    this.players.forEach(function (p, uid) { if (p.seen < cut) { self.players.delete(uid); changed = true; } });
+    if (changed) this.onchange();
+  };
+  Lobby.prototype.send = function (uid, msg) { msg.f = this.uid; msg.n = this.name; msg.a = this.aid; this.m.publish(this.t("inbox/" + uid), JSON.stringify(msg), false); };
+  Lobby.prototype.setRoom = function (room) {
+    this.room = room;
+    if (this.aid) this.m.publish(this.t("adapter/" + this.aid + "/room"), room, true);   // "" clears it
+    this.announce();
+  };
+  function clean(s, n) { return String(s == null ? "" : s).replace(/[\u0000-\u001f]/g, "").slice(0, n); }
+  Lobby.prototype.got = function (topic, p, retained) {
+    var parts = topic.split("/"), text = dec.decode(p), msg = null;
+    if (parts[2] === "lobby" && parts.length === 4) {
+      var uid = parts[3];
+      if (uid === this.uid) return;
+      if (!text) { if (this.players.delete(uid)) this.onchange(); return; }
+      try { msg = JSON.parse(text); } catch (e) { return; }
+      if (!msg || typeof msg !== "object") return;
+      if (typeof msg.t === "number" && msg.t < this.now() - 15 * 60000) return;   // left over long ago
+      this.players.set(uid, { name: clean(msg.n, 16) || "PLAYER", aid: /^[0-9a-f]{8}$/.test(msg.a) ? msg.a : "", busy: !!msg.b, kind: msg.k === "web" ? "web" : "md", seen: this.now() });
+      this.onchange();
+    } else if (parts[2] === "inbox" && parts[3] === this.uid) {
+      try { msg = JSON.parse(text); } catch (e) { return; }
+      if (!msg || typeof msg.f !== "string") return;
+      var from = clean(msg.f, 24), name = clean(msg.n, 16) || "PLAYER", aid = /^[0-9a-f]{8}$/.test(msg.a) ? msg.a : "", room = /^[A-Z0-9]{6,16}$/.test(msg.r) ? msg.r : "";
+      if (msg.k === "invite" && room) {
+        if (this.room) { this.send(from, { k: "decline", r: room, busy: 1 }); return; }
+        this.invitesIn.set(from, { name: name, aid: aid, room: room });
+        this.onevent("invite", { uid: from, name: name });
+      } else if (msg.k === "accept" && this.inviteOut && this.inviteOut.to === from && this.inviteOut.room === room) {
+        this.inviteOut = null;
+        this.paired({ uid: from, name: name, aid: aid }, room);
+      } else if (msg.k === "decline" && this.inviteOut && this.inviteOut.to === from) {
+        this.inviteOut = null;
+        this.onevent("declined", { uid: from, name: name, busy: !!msg.busy });
+      } else if (msg.k === "cancel") {
+        this.invitesIn.delete(from);
+        this.onevent("cancelled", { uid: from, name: name });
+      } else if (msg.k === "end" && this.peer && this.peer.uid === from) {
+        this.unpair();
+        this.onevent("ended", { uid: from, name: name });
+      }
+      this.onchange();
+    } else if (parts[2] === "adapter" && parts.length === 5) {
+      var who = parts[3], what = parts[4];
+      if (who === this.aid && what === "status") this.adapter = text === "1" ? "online" : text === "0" ? "offline" : "unknown";
+      else if (this.peer && who === this.peer.aid && what === "status") this.peerAdapter = text === "1" ? "online" : text === "0" ? "offline" : "unknown";
+      else if (who === this.aid && what === "room") {
+        this.room = /^[A-Z0-9]{6,16}$/.test(text) ? text : "";
+        if (!this.room) this.peer = null;
+        this.announce();
+      }
+      this.onchange();
+    }
+  };
+  Lobby.prototype.invite = function (uid) {
+    var p = this.players.get(uid);
+    if (!p || this.room || !this.aid) return false;
+    if (this.inviteOut) this.send(this.inviteOut.to, { k: "cancel" });
+    this.inviteOut = { to: uid, name: p.name, room: newRoom() };
+    this.send(uid, { k: "invite", r: this.inviteOut.room });
+    this.onchange();
+    return true;
+  };
+  Lobby.prototype.cancel = function () {
+    if (!this.inviteOut) return;
+    this.send(this.inviteOut.to, { k: "cancel" }); this.inviteOut = null; this.onchange();
+  };
+  Lobby.prototype.accept = function (uid) {
+    var inv = this.invitesIn.get(uid);
+    if (!inv || !this.aid) return false;
+    this.invitesIn.clear();
+    if (this.inviteOut) { this.send(this.inviteOut.to, { k: "cancel" }); this.inviteOut = null; }
+    this.send(uid, { k: "accept", r: inv.room });
+    this.paired({ uid: uid, name: inv.name, aid: inv.aid }, inv.room);
+    return true;
+  };
+  Lobby.prototype.decline = function (uid) {
+    var inv = this.invitesIn.get(uid);
+    if (!inv) return;
+    this.invitesIn.delete(uid); this.send(uid, { k: "decline", r: inv.room }); this.onchange();
+  };
+  Lobby.prototype.paired = function (peer, room) {
+    this.peer = peer; this.peerAdapter = "unknown";
+    if (peer.aid) this.m.subscribe(this.t("adapter/" + peer.aid + "/status"));
+    this.setRoom(room);
+    this.onevent("paired", peer);
+    this.onchange();
+  };
+  Lobby.prototype.unpair = function () {
+    if (this.peer && this.peer.aid) this.m.unsubscribe(this.t("adapter/" + this.peer.aid + "/status"));
+    this.peer = null; this.peerAdapter = "unknown";
+    this.setRoom("");
+  };
+  Lobby.prototype.end = function () {
+    if (this.peer) this.send(this.peer.uid, { k: "end", r: this.room });
+    this.unpair(); this.onchange();
+  };
+  Lobby.prototype.rename = function (name) { this.name = clean(name, 16) || "PLAYER"; this.announce(); };
+
+  /* ---- the browser's own link adapter: what the Pico does on the message server, for the emulator ----
+   * Same topics as the firmware (adapter/pico/main.c): status "1"/"0" (retained, last will), the room the
+   * lobby pairs it into (retained), and room/<room>/<id> both ways. The messages themselves are made and
+   * read by the adapter's C code inside the emulator (adapter/chan.c); here they are only carried. */
+  function VAdapter(o) {
+    this.o = o; this.id = o.id; this.room = ""; this.connected = false; this.stopped = false;
+    this.onroom = o.onroom || function () {}; this.onmsg = o.onmsg || function () {}; this.onchange = o.onchange || function () {};
+  }
+  VAdapter.prototype.t = function (k) { return PREFIX + k; };
+  VAdapter.prototype.start = function () {
+    var self = this, m = this.m = new Mqtt(this.o.WebSocket);
+    this.stopped = false;
+    m.onconnect = function () {
+      self.connected = true; self.retry = 1000;
+      m.publish(self.t("adapter/" + self.id + "/status"), "1", true);
+      m.subscribe(self.t("adapter/" + self.id + "/room"));
+      if (self.room) m.subscribe(self.t("room/" + self.room + "/+"));
+      self.onchange();
+    };
+    m.onclose = function () {
+      self.connected = false; self.onchange();
+      if (!self.stopped) self.timer = setTimeout(function () { self.start(); }, self.retry = Math.min((self.retry || 1000) * 2, 30000));
+    };
+    m.onmessage = function (topic, p) {
+      var parts = topic.split("/");
+      if (parts[2] === "adapter" && parts[3] === self.id && parts[4] === "room") {
+        var text = dec.decode(p), room = /^[A-Z0-9]{6,16}$/.test(text) ? text : "";
+        if (room === self.room) return;
+        if (self.room) m.unsubscribe(self.t("room/" + self.room + "/+"));
+        self.room = room;
+        if (room) m.subscribe(self.t("room/" + room + "/+"));
+        self.onroom(room);
+        self.onchange();
+      } else if (parts[2] === "room" && parts[3] === self.room && parts.length === 5 && parts[4] !== self.id) {
+        if (/^[0-9a-f]{8}$/.test(parts[4])) self.onmsg(parts[4], p);
+      }
+    };
+    m.connect(this.o.url, { clientId: "npl-" + this.id + "-" + rand(4, "0123456789abcdef"), keepalive: 30,
+                            will: { topic: this.t("adapter/" + this.id + "/status"), payload: "0", retain: true } });
+  };
+  VAdapter.prototype.send = function (bytes) {           /* false: not in a room or not connected (the C side keeps it) */
+    if (!this.connected || !this.room) return false;
+    this.m.publish(this.t("room/" + this.room + "/" + this.id), bytes, false);
+    return true;
+  };
+  VAdapter.prototype.stop = function () {
+    this.stopped = true; clearTimeout(this.timer);
+    if (this.m) { if (this.connected) this.m.publish(this.t("adapter/" + this.id + "/status"), "0", true); this.m.close(true); }
+    this.connected = false;
+  };
+
+
+  /* ---- rewards (Options > REWARDS in the game; src/items.h): the page plays the other end of the console's
+   * link. GiftProto is the conversation (tested on its own, tests/web_gift_test.mjs); Gift carries it: it
+   * joins the player's adapter in a room of its own and speaks the adapters' channel (adapter/chan.c)
+   * as if it were the other adapter, with a HOST console that is always there. ---- */
+  var ART_VERSION = 1, STATS = ["played", "won", "streak", "run", "breakrun", "dish", "cpumask", "modes",
+                                "linkplayed", "linkwon", "safeties", "longpot", "hours"];
+  function b64(s) { var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  function fletcher(u) { var a = 0, b = 0; for (var i = 0; i < u.length; i++) { a = (a + u[i]) % 255; b = (b + a) % 255; } return (b << 8) | a; }
+  function earned(rule, st) {
+    return Object.keys(rule).every(function (k) {
+      var v = st[k] || 0, m = rule[k];
+      return k === "cpumask" || k === "modes" ? (v & m) === m : v >= m;
+    });
+  }
+  function GiftProto(catalog, extra) {
+    this.catalog = catalog || []; this.extra = extra || [];
+    this.saves = []; this.plan = []; this.cur = null; this.out = []; this.state = "hello"; this.art = 0; this.news = [];
+  }
+  GiftProto.prototype.owns = function (sv, id) { return id < 32 ? (sv.lo >>> id) & 1 : (sv.hi >>> (id - 32)) & 1; };
+  GiftProto.prototype.got = function (p) {
+    var self = this, t = String.fromCharCode(p[0]);
+    if (t === "H") { this.art = p[2]; this.free = (p[4] << 8) | p[5]; this.storeOk = !!p[6]; this.saves = []; this.state = "saves"; }
+    else if (t === "P" && p.length >= 45) {
+      var sv = { slot: p[1], cpu: (p[2] & 0x7F) === 1, master: !!(p[2] & 0x80), name: "", st: {}, lo: 0, hi: 0 };
+      for (var i = 0; i < 8; i++) sv.name += String.fromCharCode(p[3 + i]);
+      sv.name = sv.name.trim();
+      STATS.forEach(function (k, j) { sv.st[k] = (p[11 + 2 * j] << 8) | p[12 + 2 * j]; });
+      sv.lo = (p[37] | (p[38] << 8) | (p[39] << 16) | (p[40] << 24)) >>> 0;
+      sv.hi = (p[41] | (p[42] << 8) | (p[43] << 16) | (p[44] << 24)) >>> 0;
+      this.saves.push(sv);
+    } else if (t === "Z") {
+      this.plan = [];
+      if (this.storeOk) this.saves.forEach(function (sv) {
+        self.catalog.forEach(function (it) {
+          sv.got = sv.got || {};
+          if (self.owns(sv, it.id)) sv.got[it.id] = "had";
+          else if (earned(it.rule, sv.st) && (it.type === 3 || self.art === ART_VERSION)) self.plan.push({ it: it, sv: sv });
+        });
+        if (sv.master) self.extra.forEach(function (it) { if (!self.owns(sv, it.id)) self.plan.push({ it: it, sv: sv, extra: true }); });
+      });
+      this.state = "sending";
+      this.next();
+    } else if (t === "R" && this.cur && p[1] === this.cur.it.id) {
+      if (p[2] === 0) {
+        var d = this.cur.data;
+        for (var off = 0; off < d.length; off += 44) this.out.push([67, p[1], off >> 8, off & 255].concat(Array.from(d.subarray(off, off + 44))));
+        var sum = fletcher(d);
+        this.out.push([69, p[1], sum >> 8, sum & 255]);
+      } else this.done(p[2] === 1 ? "had" : p[2] === 2 ? "full" : "bad");
+    } else if (t === "K" && this.cur && p[1] === this.cur.it.id) this.done(p[2] === 0 ? "new" : p[2] === 1 ? "bad" : "full");
+    return this.take();
+  };
+  GiftProto.prototype.done = function (how) {
+    var sv = this.cur.sv; sv.got = sv.got || {}; sv.got[this.cur.it.id] = how;
+    this.news.push({ save: sv.name, item: this.cur.it.name, how: how });
+    this.cur = null; this.next();
+  };
+  GiftProto.prototype.next = function () {
+    var job = this.plan.shift();
+    if (!job) { this.out.push([81]); this.state = "done"; return; }
+    var d = typeof job.it.data === "string" ? b64(job.it.data) : job.it.data;
+    this.cur = { it: job.it, sv: job.sv, data: d };
+    var h = [73, job.it.id, job.it.type, job.sv.slot, d.length >> 8, d.length & 255];
+    var n = String(job.it.name).toUpperCase().slice(0, 16);
+    for (var i = 0; i < 16; i++) h.push(i < n.length ? n.charCodeAt(i) & 127 : 32);
+    this.out.push(h);
+  };
+  GiftProto.prototype.take = function () { var o = this.out; this.out = []; return o.map(function (a) { return new Uint8Array(a); }); };
+
+  function Gift(o) {
+    this.o = o; this.id = newAdapterId(); this.room = newRoom(); this.epoch = (Math.random() * 65534 + 1) | 0;
+    this.proto = new GiftProto(o.catalog, o.extra); this.onchange = o.onchange || function () {};
+    this.connected = false; this.peer = null; this.peerEpoch = -1; this.heard = 0; this.linked = false;
+    this.txBase = 0; this.txNext = 0; this.tx = {}; this.txProgress = 0; this.pending = [];
+    this.rxNext = 0; this.ooo = {}; this.ackDue = false; this.ackSince = 0; this.lastS = 0;
+  }
+  Gift.prototype.t = function (k) { return PREFIX + k; };
+  Gift.prototype.clock = function () { return this.o.now ? this.o.now() : Date.now(); };
+  Gift.prototype.start = function () {
+    var self = this, m = this.m = new Mqtt(this.o.WebSocket);
+    m.onconnect = function () {
+      self.connected = true;
+      m.subscribe(self.t("room/" + self.room + "/+"));
+      m.publish(self.t("adapter/" + self.o.aid + "/room"), self.room, true);   /* the player's adapter joins us */
+      self.status(); self.onchange();
+    };
+    m.onclose = function () { self.connected = false; self.onchange(); };
+    m.onmessage = function (topic, p) {
+      var parts = topic.split("/");
+      if (parts[2] === "room" && parts[3] === self.room && parts.length === 5 && parts[4] !== self.id) self.chanIn(parts[4], p);
+    };
+    m.connect(this.o.url, { clientId: "npg-" + this.id, keepalive: 30 });
+    this.timer = setInterval(function () { self.tick(self.clock()); }, 50);
+  };
+  Gift.prototype.stop = function () {
+    clearInterval(this.timer);
+    if (this.m) { if (this.connected) this.m.publish(this.t("adapter/" + this.o.aid + "/room"), "", true); this.m.close(true); }
+    this.connected = false;
+  };
+  Gift.prototype.raw = function (kind, body) {
+    var m = new Uint8Array(4 + body.length);
+    m[0] = 1; m[1] = this.epoch >> 8; m[2] = this.epoch & 255; m[3] = kind.charCodeAt(0); m.set(body, 4);
+    if (this.connected) this.m.publish(this.t("room/" + this.room + "/" + this.id), m, false);
+  };
+  Gift.prototype.status = function () { this.raw("S", [0, 1]); this.lastS = this.clock(); };   /* a HOST console, there */
+  Gift.prototype.sendR = function (seq) {
+    var d = this.tx[seq & 0xFFFF];
+    this.raw("R", [seq >> 8 & 255, seq & 255, this.rxNext >> 8 & 255, this.rxNext & 255].concat(Array.from(d)));
+    this.ackDue = false;
+  };
+  Gift.prototype.queue = function (pk) { this.pending.push(pk); this.pump(); };
+  Gift.prototype.pump = function () {
+    while (this.pending.length && ((this.txNext - this.txBase) & 0xFFFF) < 16 && this.peer) {
+      var seq = this.txNext; this.tx[seq] = this.pending.shift();
+      if (this.txNext === this.txBase) this.txProgress = this.clock();
+      this.txNext = (this.txNext + 1) & 0xFFFF; this.sendR(seq);
+    }
+  };
+  Gift.prototype.reset = function () { this.txBase = this.txNext = 0; this.tx = {}; this.rxNext = 0; this.ooo = {}; this.ackDue = false; };
+  Gift.prototype.chanIn = function (sender, m) {
+    if (m.length < 4 || m[0] !== 1) return;
+    var ep = (m[1] << 8) | m[2];
+    if (this.peer && sender !== this.peer) return;
+    if (!this.peer || ep !== this.peerEpoch) {           /* a new adapter, or it started again: so do we */
+      var restart = !!this.peer;
+      this.peer = sender; this.peerEpoch = ep; this.reset();
+      this.proto = new GiftProto(this.o.catalog, this.o.extra); this.pending = [];
+      if (restart) this.linked = false;
+      this.status();
+    }
+    this.heard = this.clock();
+    var k = String.fromCharCode(m[3]);
+    if (k === "A" && m.length >= 6) this.acked((m[4] << 8) | m[5]);
+    else if (k === "R" && m.length >= 8) { this.acked((m[6] << 8) | m[7]); this.received((m[4] << 8) | m[5], m.subarray(8)); }
+    this.onchange();
+  };
+  Gift.prototype.acked = function (a) {
+    var ahead = (a - this.txBase) & 0xFFFF, out = (this.txNext - this.txBase) & 0xFFFF;
+    if (ahead && ahead <= out) { while (this.txBase !== a) { delete this.tx[this.txBase]; this.txBase = (this.txBase + 1) & 0xFFFF; } this.txProgress = this.clock(); this.pump(); }
+  };
+  Gift.prototype.received = function (seq, p) {
+    var d = (seq - this.rxNext) & 0xFFFF, self = this;
+    if (!this.ackDue) this.ackSince = this.clock();
+    this.ackDue = true;
+    if (d === 0) {
+      this.deliver(p); this.rxNext = (this.rxNext + 1) & 0xFFFF;
+      while (this.ooo[this.rxNext]) { var q = this.ooo[this.rxNext]; delete this.ooo[this.rxNext]; this.deliver(q); this.rxNext = (this.rxNext + 1) & 0xFFFF; }
+    } else if (d < 16 && !this.ooo[seq]) this.ooo[seq] = new Uint8Array(p);
+  };
+  Gift.prototype.deliver = function (p) {
+    var self = this;
+    this.linked = true;
+    this.proto.got(new Uint8Array(p)).forEach(function (pk) { self.queue(pk); });
+    this.onchange();
+  };
+  Gift.prototype.tick = function (now) {
+    if (!this.connected) return;
+    if (now - this.lastS >= 2000) this.status();
+    if (this.peer && now - this.heard > 9000) { this.peer = null; this.linked = false; this.reset(); this.onchange(); }
+    if (this.txBase !== this.txNext && now - this.txProgress > 700) {
+      for (var s = this.txBase; s !== this.txNext; s = (s + 1) & 0xFFFF) this.sendR(s);
+      this.txProgress = now;
+    }
+    if (this.ackDue && now - this.ackSince >= 60) { this.raw("A", [this.rxNext >> 8 & 255, this.rxNext & 255]); this.ackDue = false; }
+  };
+
+  return { BROKERS: BROKERS, PREFIX: PREFIX, Mqtt: Mqtt, VAdapter: VAdapter, Gift: Gift, GiftProto: GiftProto, earned: earned, fletcher: fletcher, topicMatch: topicMatch, configBlock: configBlock, buildUf2: buildUf2,
+           uf2Blocks: uf2Blocks, uf2Pack: uf2Pack, Lobby: Lobby, newAdapterId: newAdapterId, newRoom: newRoom, newUid: newUid,
+           CONFIG_ADDR: CONFIG_ADDR, RP2350_ARM_S: RP2350_ARM_S };
+})();
+if (typeof module !== "undefined") module.exports = NPL;
+</script>
+
+<script id="ui">
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var store = { get: function (k, d) { try { var v = localStorage.getItem("npl." + k); return v === null ? d : v; } catch (e) { return d; } },
+                set: function (k, v) { try { localStorage.setItem("npl." + k, v); } catch (e) {} } };
+  var uid = store.get("uid", "") || NPL.newUid(); store.set("uid", uid);
+  var aid = store.get("aid", "") || NPL.newAdapterId(); store.set("aid", aid);
+  var vaid = store.get("vaid", "") || NPL.newAdapterId(); store.set("vaid", vaid);      /* the browser's own adapter */
+  var mode = store.get("playon", "md") === "web" ? "web" : "md";
+  function lobbyAid() { return mode === "web" ? vaid : aid; }
+  $("vaidText").textContent = vaid;
+  var brokerKey = store.get("broker", "emqx"); if (!NPL.BROKERS[brokerKey]) brokerKey = "emqx";
+  $("fName").value = store.get("name", ""); $("fSsid").value = store.get("ssid", ""); $("fAid").value = aid; $("aidText").textContent = aid;
+  Object.keys(NPL.BROKERS).forEach(function (k) {
+    var o = document.createElement("option"); o.value = k; o.textContent = NPL.BROKERS[k].name; $("fBroker").appendChild(o);
+  });
+  $("fBroker").value = brokerKey;
+  function playerName() { return ($("fName").value.trim() || "PLAYER").toUpperCase().slice(0, 16); }
+
+  var lobby = null, savedPeer = null;
+  function peerKey() { return "peer." + lobbyAid(); }       /* the pairing belongs to an adapter */
+  function startLobby() {
+    if (lobby) lobby.stop();
+    savedPeer = null;
+    try { savedPeer = JSON.parse(store.get(peerKey(), "null")); } catch (e) {}
+    lobby = new NPL.Lobby({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, uid: uid, name: playerName(), aid: lobbyAid(),
+                            kind: mode, peer: savedPeer, onchange: render, onevent: event });
+    lobby.start();
+    render();
+  }
+  function setMode(m) {
+    mode = m === "web" ? "web" : "md"; store.set("playon", mode);
+    $("pWeb").checked = mode === "web"; $("pMd").checked = mode === "md";
+    $("webSetup").hidden = mode !== "web"; $("mdSetup").hidden = mode === "web"; $("screenSec").hidden = mode !== "web";
+    if (mode === "web") Emu.adapterOn(); else Emu.adapterOff();
+    startLobby();
+  }
+  $("pMd").onchange = function () { if (this.checked) setMode("md"); };
+  $("pWeb").onchange = function () { if (this.checked) setMode("web"); };
+
+  /* ---- step 1: the adapter file ---- */
+  var built = null;
+  function setupNote(t, err) { $("setupNote").textContent = t; $("setupNote").className = "note" + (err ? " err" : ""); }
+  function firmware() {
+    var f = $("fFw").files && $("fFw").files[0];
+    if (f) return f.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    return fetch("npl_adapter.uf2").then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
+      .then(function (b) { return new Uint8Array(b); },
+            function () { throw new Error("Couldn't load npl_adapter.uf2 next to this page. Choose it under More settings."); });
+  }
+  $("bMake").onclick = function () {
+    var ssid = $("fSsid").value.trim(), pass = $("fPass").value;
+    if (!ssid) { setupNote("Enter your Wi-Fi name first.", true); $("fSsid").focus(); return; }
+    if (pass && (pass.length < 8 || pass.length > 63)) { setupNote("Wi-Fi passwords are 8 to 63 characters.", true); $("fPass").focus(); return; }
+    var b = NPL.BROKERS[brokerKey];
+    firmware().then(function (fw) {
+      var page = NPL.configBlock({ ssid: ssid, pass: pass, broker: b.host, port: b.port, id: aid, name: playerName() });
+      built = NPL.buildUf2(fw, page);
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([built], { type: "application/octet-stream" }));
+      a.download = "npl_adapter_" + aid + ".uf2"; document.body.appendChild(a); a.click(); a.remove();
+      setupNote("Saved npl_adapter_" + aid + ".uf2. Drag it onto the Pico's RP2350 drive.");
+      if (window.showDirectoryPicker) $("bWrite").hidden = false;
+    }).catch(function (e) { setupNote(e.message || String(e), true); });
+  };
+  $("bWrite").onclick = function () {
+    if (!built) return;
+    window.showDirectoryPicker({ mode: "readwrite" }).then(function (dir) {
+      return dir.getFileHandle("npl_adapter.uf2", { create: true }).then(function (h) { return h.createWritable(); })
+        .then(function (w) { return w.write(built).then(function () { return w.close(); }); });
+    }).then(function () { setupNote("Written. The Pico restarts by itself with your settings."); },
+            function (e) { if (e && e.name !== "AbortError") setupNote("Couldn't write to that drive: " + (e.message || e), true); });
+  };
+  $("fName").onchange = function () { store.set("name", playerName()); if (lobby) lobby.rename(playerName()); };
+  $("fSsid").onchange = function () { store.set("ssid", $("fSsid").value.trim()); };
+  $("bNewAid").onclick = function () { $("fAid").value = NPL.newAdapterId(); $("fAid").onchange(); };
+  $("fAid").onchange = function () {
+    var v = $("fAid").value.trim().toLowerCase();
+    if (!/^[0-9a-f]{8}$/.test(v)) { setupNote("An adapter ID is 8 characters, 0-9 and a-f.", true); $("fAid").value = aid; return; }
+    aid = v; store.set("aid", aid); $("aidText").textContent = aid; setupNote(""); if (mode === "md") startLobby();
+  };
+  $("fBroker").onchange = function () { brokerKey = $("fBroker").value; store.set("broker", brokerKey); startLobby(); Emu.adapterOff(); if (mode === "web") Emu.adapterOn();
+    setupNote("Your adapter must use the same server: make and write its file again."); };
+
+  /* ---- step 2: the table ---- */
+  var colours = ["#F4B400", "#1F4FA5", "#C8102E", "#5B2A86", "#E2641B", "#0F7A3E", "#7A1F1F", "#1d1d1d"];
+  function colourOf(id) { var h = 0; for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0; return colours[h % colours.length]; }
+  var flash = "";
+  function event(kind, who) {
+    if (kind === "paired") { store.set(peerKey(), JSON.stringify(who)); savedPeer = who; }
+    if (kind === "ended") { flash = who.name + " ended the game."; store.set(peerKey(), "null"); savedPeer = null; }
+    if (kind === "declined") flash = who.busy ? who.name + " is already in a game." : who.name + " said no this time.";
+    if (kind === "cancelled") flash = who.name + " withdrew the challenge.";
+    render();
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function btn(text, cls, fn) { var b = el("button", cls, text); b.type = "button"; b.onclick = fn; return b; }
+  function render() {
+    if (!lobby) return;
+    $("srvDot").className = "dot " + (lobby.connected ? "on" : "off");
+    $("srvText").textContent = lobby.connected ? "In the lobby" : "Can't reach the lobby. Trying again...";
+    $("myAdapterLine").textContent = mode === "web" ?
+      (lobby.adapter === "online" ? "You're playing in this browser: ready." : "You're playing in this browser: connecting...") :
+      lobby.adapter === "online" ? "Your adapter " + aid + " is online." :
+      lobby.adapter === "offline" ? "Your adapter " + aid + " is offline. Plug it in and give it a moment." :
+      "Your adapter " + aid + " hasn't been seen yet. Set it up in step 1.";
+    var panel = $("panel"); panel.textContent = "";
+    var p = null;
+    if (lobby.room) {
+      p = el("div", "panel cue-in");
+      var peerName = lobby.peer ? lobby.peer.name : "your opponent";
+      p.appendChild(el("h3", "", "Paired with " + peerName));
+      p.appendChild(el("p", "", (mode === "web" ? "In the game below: Options > LINK PLAY. " : "On your Mega Drive: Options > LINK PLAY. ") +
+        "One of you picks HOST, the other JOIN. " +
+        (lobby.peer ? (lobby.peerAdapter === "online" ? peerName + " is online." : peerName + " isn't online yet.") : "")));
+      var a = el("div", "actions"); a.appendChild(btn("End the pairing", "red", function () { lobby.end(); store.set(peerKey(), "null"); savedPeer = null; })); p.appendChild(a);
+    } else if (lobby.invitesIn.size) {
+      lobby.invitesIn.forEach(function (inv, from) {
+        p = el("div", "panel cue-in");
+        p.appendChild(el("h3", "", inv.name + " wants a game"));
+        var a = el("div", "actions");
+        a.appendChild(btn("Play " + inv.name, "", function () { lobby.accept(from); }));
+        a.appendChild(btn("Not now", "plain", function () { lobby.decline(from); }));
+        p.appendChild(a); panel.appendChild(p);
+      });
+      p = null;
+    } else if (lobby.inviteOut) {
+      p = el("div", "panel");
+      p.appendChild(el("h3", "", "Waiting for " + lobby.inviteOut.name + " to answer"));
+      var a2 = el("div", "actions"); a2.appendChild(btn("Withdraw the challenge", "plain", function () { lobby.cancel(); })); p.appendChild(a2);
+    } else if (flash) { p = el("div", "panel"); p.appendChild(el("p", "", flash)); }
+    if (p) panel.appendChild(p);
+    flash = flash && !lobby.room && !lobby.inviteOut ? flash : "";
+
+    var balls = $("balls"); balls.textContent = "";
+    var list = Array.from(lobby.players.entries()).sort(function (x, y) { return x[1].name.localeCompare(y[1].name); });
+    if (!list.length) {
+      balls.appendChild(el("p", "empty", lobby.connected ? "Nobody else is here right now. Leave this page open: when another player opens it, they appear on the table." :
+        "The table fills up once the lobby is reachable."));
+      return;
+    }
+    list.forEach(function (e, k) {
+      var id = e[0], pl = e[1];
+      var b = el("button", "ball"); b.type = "button";
+      var can = !lobby.room && !lobby.inviteOut && !pl.busy && pl.aid && lobby.aid;
+      b.setAttribute("aria-disabled", can ? "false" : "true");
+      var s = el("span", "sphere"); s.style.background = colourOf(id);
+      s.appendChild(el("span", "disc", String((k % 15) + 1))); b.appendChild(s);
+      b.appendChild(el("span", "who", pl.name));
+      b.appendChild(el("span", "what", (pl.kind === "web" ? "browser" : "Mega Drive") + ": " + (pl.busy ? "in a game" : !pl.aid ? "no adapter yet" : "challenge")));
+      b.setAttribute("aria-label", pl.name + (can ? ": challenge to a game" : pl.busy ? ": in a game" : ""));
+      b.onclick = function () { if (can) lobby.invite(id); };
+      balls.appendChild(b);
+    });
+  }
+
+  /* ---- step 3: rewards ---- */
+  var gift = null;
+  var KIND = { 1: "Table", 2: "Skin", 3: "Cue", 4: "Carpet" };
+  function extraItems() { try { var e = JSON.parse(store.get("extra", "[]")); return Array.isArray(e) ? e : []; } catch (x) { return []; } }
+  function giftNote(t, err) { $("giftNote").textContent = t; $("giftNote").className = "note" + (err ? " err" : ""); }
+  function giftRender() {
+    var box = $("giftSaves"); box.textContent = "";
+    if (!gift) return;
+    var pr = gift.proto, where = mode === "web" ? "in the game below" : "on your Mega Drive";
+    if (!gift.connected) giftNote("Connecting to the message server...");
+    else if (!gift.linked) giftNote("Ready: " + where + ", open Options > REWARDS.");
+    else if (pr.state === "done") giftNote(pr.news.filter(function (n) { return n.how === "new"; }).length ? "All sent. Choose them in the game: a save > MY ITEMS." : "Nothing new this time. Keep playing!");
+    else giftNote(pr.cur ? "Sending " + pr.cur.it.name + " to " + pr.cur.sv.name + "..." : "Reading your saves...");
+    if (pr.state === "hello") return;
+    if (pr.saves.length && !pr.storeOk) giftNote("This cartridge has no room for items (its save memory is 8 KB).", true);
+    pr.saves.forEach(function (sv) {
+      box.appendChild(el("div", "rsave", sv.name + (sv.cpu ? " (CPU)" : "") + (sv.master ? " - master" : "")));
+      var ul = el("ul", "rlist");
+      (window.NPL_ITEMS || []).forEach(function (it) {
+        var how = sv.got && sv.got[it.id], has = how === "had" || how === "new";
+        var li = el("li", how === "new" ? "new" : has ? "got" : "", it.name + " (" + KIND[it.type] + ")");
+        li.appendChild(el("small", "", how === "new" ? "New! " + it.goal : has ? it.goal : NPL.earned(it.rule, sv.st) ? "Earned: on its way" : "To earn: " + it.goal));
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    });
+  }
+  function giftStop() { if (gift) { gift.stop(); gift = null; } $("bGift").hidden = false; $("bGiftStop").hidden = true; }
+  $("bGift").onclick = function () {
+    if (lobby && lobby.room) { giftNote("End your pairing first (step 2): the adapter can only be in one place.", true); return; }
+    if (!window.NPL_ITEMS) { giftNote("Couldn't load npl_items.js next to this page.", true); return; }
+    giftStop();
+    gift = new NPL.Gift({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, aid: lobbyAid(), catalog: window.NPL_ITEMS,
+                          extra: extraItems(), onchange: giftRender });
+    gift.start();
+    $("bGift").hidden = true; $("bGiftStop").hidden = false;
+    giftRender();
+  };
+  $("bGiftStop").onclick = function () { giftStop(); giftNote(""); $("giftSaves").textContent = ""; };
+  $("fItem").onchange = function () {
+    var f = this.files && this.files[0]; if (!f) return;
+    f.text().then(function (t) {
+      var j = JSON.parse(t), list = extraItems();
+      if (!j || j.npitem !== 1 || !Array.isArray(j.items)) throw 0;
+      j.items.forEach(function (it) {
+        if (!(it.id >= 1 && it.id <= 63) || !(it.type >= 1 && it.type <= 4) || typeof it.data !== "string") throw 0;
+        list = list.filter(function (x) { return x.id !== it.id; }).concat([{ id: it.id, name: String(it.name).slice(0, 16), type: it.type, data: it.data, rule: {} }]);
+      });
+      store.set("extra", JSON.stringify(list));
+      giftNote("Kept: " + j.items.map(function (it) { return it.name; }).join(", ") + ". It goes to the master save next time you send rewards.");
+    }).catch(function () { giftNote("That isn't a Neo-Pool item file.", true); });
+  };
+  window.addEventListener("pagehide", function () { if (lobby) lobby.stop(); if (gift) gift.stop(); Emu.adapterOff(); Emu.saveSram(); });
+
+  /* ---- the game in the browser: Genesis Plus GX (npl_emu.js / .wasm, adapter/emu) with the link adapter in
+   * port 2; the adapter's messages ride on VAdapter, the browser's own connection to the message server ---- */
+  var Emu = (function () {
+    var mod = null, loading = null, running = false, vad = null, audio = null, nextT = 0, muted = store.get("mute", "0") === "1";
+    var pad = 0, keys = 0, acc = 0, last = 0, frames = 0, w = 0, h = 0, cv = $("emuCanvas"), cx = cv.getContext("2d");
+    var KEYS = { ArrowUp: 0x01, ArrowDown: 0x02, ArrowLeft: 0x04, ArrowRight: 0x08, KeyX: 0x10, KeyC: 0x20, KeyZ: 0x40, Enter: 0x80 };
+    function note(t) { $("emuNote").textContent = t || ""; }
+    function now() { return Math.floor(performance.now()) >>> 0; }
+    function epoch() { return (Math.random() * 65535 + 1) | 0; }
+
+    function adapterOn() {
+      if (vad) return;
+      vad = new NPL.VAdapter({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, id: vaid,
+        onroom: function (room) { if (mod) mod._emu_room(room ? 1 : 0, epoch(), now()); },
+        onmsg: function (sender, bytes) {
+          if (!mod || bytes.length > 512) return;
+          mod.stringToUTF8(sender, mod._emu_inbox_from(), 16);
+          mod.HEAPU8.set(bytes, mod._emu_inbox());
+          mod._emu_in_box(bytes.length);
+        },
+        onchange: led });
+      vad.start();
+      led();
+    }
+    function adapterOff() { if (vad) { vad.stop(); vad = null; } if (mod) mod._emu_room(0, 0, now()); led(); }
+
+    function led() {
+      var st = mod ? mod._emu_link_status() : 0, on = vad && vad.connected;
+      $("vLed").className = "led" + (!on ? "" : st === 3 ? " on" : st === 2 ? " mid" : " low");
+      $("vText").textContent = !on ? "Adapter: off" : !vad.room ? "Adapter: ready, not paired" :
+        st === 3 ? "Linked" : st === 2 ? "Both adapters there: Options > LINK PLAY" : st === 1 ? "Paired: waiting for the other player" : "Paired";
+    }
+
+    /* the game file: next to the page, else one chosen before (kept in the browser), else ask */
+    function idb(op, val) {
+      return new Promise(function (res) {
+        try {
+          var rq = indexedDB.open("neopool-link", 1);
+          rq.onupgradeneeded = function () { rq.result.createObjectStore("files"); };
+          rq.onsuccess = function () {
+            var tx = rq.result.transaction("files", op === "get" ? "readonly" : "readwrite"), st = tx.objectStore("files");
+            var r = op === "get" ? st.get("rom") : st.put(val, "rom");
+            r.onsuccess = function () { res(r.result || null); }; r.onerror = function () { res(null); };
+          };
+          rq.onerror = function () { res(null); };
+        } catch (e) { res(null); }
+      });
+    }
+    /* Where the game comes from, first that answers: the newest build on GitHub (once the repository is
+       public; until then GitHub says no and the page moves on), the neopool.bin next to this page, then the
+       game file chosen earlier with "Game file" (kept in this browser). Never from the browser's cache. */
+    var ROM_SOURCES = [
+      { url: "https://raw.githubusercontent.com/theSEGAshop/Neo-Pool-MD/main/adapter/web/neopool.bin", name: "the newest build on GitHub" },
+      { url: "neopool.bin", name: "neopool.bin next to this page" }
+    ];
+    var romFrom = "";                                /* where the game running now came from */
+    function romFile() {
+      function from(i) {
+        if (i >= ROM_SOURCES.length)
+          return idb("get").then(function (b) { romFrom = b ? "stored" : ""; return b ? new Uint8Array(b) : null; });
+        return fetch(ROM_SOURCES[i].url, { cache: "no-store" })
+          .then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
+          .then(function (b) { if (b.byteLength < 0x200) throw 0; romFrom = ROM_SOURCES[i].name; return new Uint8Array(b); })
+          .catch(function () { return from(i + 1); });
+      }
+      return from(0);
+    }
+    function script(src) {
+      return new Promise(function (res, rej) { var e = document.createElement("script"); e.src = src; e.onload = res; e.onerror = rej; document.head.appendChild(e); });
+    }
+    function module() {
+      if (!loading) loading = script("npl_emu.js").then(function () { return window.NplEmu(); }, function () {
+        loading = null; throw new Error("Couldn't load the emulator (npl_emu.js next to this page).");
+      });
+      return loading;
+    }
+
+    function powerOn(rom) {
+      note("Loading...");
+      try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) { audio = null; }
+      return Promise.all([module(), rom ? Promise.resolve(rom) : romFile()]).then(function (r) {
+        var m = r[0], data = r[1];
+        if (!data) { note("Choose the game file (neopool.bin) with \u201cGame file\u201d below."); return; }
+        var p = m._malloc(data.length);
+        m.HEAPU8.set(data, p);
+        var ok = m._emu_load(p, data.length, audio ? audio.sampleRate : 48000);
+        m._free(p);
+        if (!ok) { note("That file isn't a Mega Drive game."); return; }
+        m.nplOut = function (ptr, n) { return vad && vad.send(m.HEAPU8.slice(ptr, ptr + n)) ? 1 : 0; };
+        var size = m._emu_sram_size(), saved = store.get("sram", "");
+        if (size && saved) {
+          try { var bin = atob(saved), sp = m._emu_sram(); for (var i = 0; i < bin.length && i < size; i++) m.HEAPU8[sp + i] = bin.charCodeAt(i); m._emu_sram_loaded(); } catch (e) {}
+        }
+        mod = m;
+        if (vad && vad.room) mod._emu_room(1, epoch(), now());
+        $("bPower").hidden = true;
+        note(rom ? "" : romFrom == "stored"
+          ? "Neither GitHub nor this page had neopool.bin, so this is the game file you chose earlier (kept in this browser). For a newer build, choose it with \u201cGame file\u201d."
+          : "Game: " + romFrom + ".");
+        if (!running) { running = true; last = performance.now(); requestAnimationFrame(tick); }
+      }).catch(function (e) { note(e.message || String(e)); });
+    }
+    function saveSram() {
+      if (!mod || !mod._emu_sram_dirty()) return;
+      var p = mod._emu_sram(), n = mod._emu_sram_size(), s = "";
+      for (var i = 0; i < n; i += 8192) s += String.fromCharCode.apply(null, mod.HEAPU8.subarray(p + i, p + Math.min(n, i + 8192)));
+      store.set("sram", btoa(s));
+    }
+
+    function readPads() {
+      var b = keys, gps = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (var i = 0; i < gps.length; i++) {
+        var g = gps[i]; if (!g) continue;
+        var bt = function (k) { return g.buttons[k] && g.buttons[k].pressed; };
+        var ax = g.axes || [];
+        if (bt(12) || ax[1] < -0.5) b |= 0x01; if (bt(13) || ax[1] > 0.5) b |= 0x02;
+        if (bt(14) || ax[0] < -0.5) b |= 0x04; if (bt(15) || ax[0] > 0.5) b |= 0x08;
+        if (bt(2)) b |= 0x40; if (bt(0)) b |= 0x10; if (bt(1)) b |= 0x20; if (bt(9)) b |= 0x80;
+      }
+      return b;
+    }
+    function play(n) {
+      if (!audio || muted || !n) return;
+      var buf = audio.createBuffer(2, n, audio.sampleRate), L = buf.getChannelData(0), R = buf.getChannelData(1);
+      var s = mod._emu_audio() >> 1, H = mod.HEAP16;
+      for (var i = 0; i < n; i++) { L[i] = H[s + 2 * i] / 32768; R[i] = H[s + 2 * i + 1] / 32768; }
+      var t = audio.currentTime;
+      if (nextT < t + 0.02 || nextT > t + 0.25) nextT = t + 0.06;   /* behind or too far ahead: start again */
+      var src = audio.createBufferSource(); src.buffer = buf; src.connect(audio.destination); src.start(nextT);
+      nextT += n / audio.sampleRate;
+    }
+    function draw() {
+      var nw = mod._emu_width(), nh = mod._emu_height();
+      if (nw !== w || nh !== h) { w = cv.width = nw; h = cv.height = nh; }
+      var p = mod._emu_video();
+      cx.putImageData(new ImageData(new Uint8ClampedArray(mod.HEAPU8.buffer, p, w * h * 4), w, h), 0, 0);
+    }
+    function tick(t) {
+      if (!running) return;
+      acc += Math.min(t - last, 250); last = t;
+      var step = 1000 / 60, n = 0;
+      pad = readPads();
+      while (acc >= step && n < 4) {
+        play(mod._emu_frame(pad, now()));
+        acc -= step; n++; frames++;
+        if (frames % 30 === 0) led();
+        if (frames % 300 === 0) saveSram();
+      }
+      if (n) draw();
+      requestAnimationFrame(tick);
+    }
+
+    function typing(e) { var t = e.target; return t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA"); }
+    window.addEventListener("keydown", function (e) {
+      if (!mod || mode !== "web" || typing(e) || !KEYS[e.code]) return;
+      keys |= KEYS[e.code]; e.preventDefault();
+    });
+    window.addEventListener("keyup", function (e) { if (KEYS[e.code]) keys &= ~KEYS[e.code]; });
+    window.addEventListener("blur", function () { keys = 0; });
+    document.addEventListener("visibilitychange", function () { if (document.hidden) saveSram(); else last = performance.now(); });
+
+    $("bPower").onclick = function () { powerOn(); };
+    $("bReset").onclick = function () { if (mod) mod._emu_reset(); };
+    $("bFull").onclick = function () { var tv = cv.parentNode; if (tv.requestFullscreen) tv.requestFullscreen(); };
+    $("bMute").textContent = muted ? "Sound off" : "Sound on"; $("bMute").setAttribute("aria-pressed", muted ? "true" : "false");
+    $("bMute").onclick = function () {
+      muted = !muted; store.set("mute", muted ? "1" : "0");
+      this.textContent = muted ? "Sound off" : "Sound on"; this.setAttribute("aria-pressed", muted ? "true" : "false");
+    };
+    $("fRom").onchange = function () {
+      var f = this.files && this.files[0]; if (!f) return;
+      f.arrayBuffer().then(function (b) { idb("put", b); powerOn(new Uint8Array(b)); });
+    };
+    return { adapterOn: adapterOn, adapterOff: adapterOff, saveSram: saveSram };
+  })();
+
+  setMode(mode);
+})();
+</script>
+</body>
+</html>

@@ -103,7 +103,6 @@ jobs:
         run: |
           mkdir site
           cp adapter/web/neopool_link.html site/index.html
-          cp adapter/web/npl_items.js site/
           cp art/npl_adapter/npl_adapter.uf2 art/npl_emu/npl_emu.js art/npl_emu/npl_emu.wasm site/
           if [ -f adapter/web/neopool.bin ]; then cp adapter/web/neopool.bin site/; fi
           ls -l site
