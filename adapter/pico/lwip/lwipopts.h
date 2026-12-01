@@ -43,5 +43,9 @@
 #define MQTT_VAR_HEADER_BUFFER_LEN  256
 #define MQTT_REQ_MAX_IN_FLIGHT      8
 #define MEMP_NUM_SYS_TIMEOUT        (LWIP_NUM_SYS_TIMEOUT_INTERNAL + 8)
+#include "pico/rand.h"
+#define LWIP_RAND()                 ((u32_t)get_rand_32())
+#define LWIP_DHCP_BOOTP_FILE        0
+
 
 #endif
