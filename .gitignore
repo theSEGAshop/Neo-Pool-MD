@@ -29,3 +29,11 @@ adapter/emu/gpgx/
 adapter/emu/out/
 tests/emu_test
 tests/config_check
+# firmware build folders
+build/
+build-*/
+adapter/pico/build/
+# adapter files made by the browser page (npl_adapter_<id>.uf2) CONTAIN THE WI-FI NAME AND PASSWORD: never commit one.
+# Only the settings-free firmware at adapter/web/npl_adapter.uf2 is kept (CI/site serves that one).
+*.uf2
+!adapter/web/npl_adapter.uf2

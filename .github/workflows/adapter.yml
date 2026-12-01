@@ -11,6 +11,7 @@ name: Link adapter
 
 on:
   push:
+    branches: ['**']        # with only `tags:` listed, branch pushes never trigger the workflow
     paths: ['adapter/**', 'src/link.c', 'src/link.h', 'src/net.c', 'src/net.h', 'tests/web_test.mjs',
             'tests/emu_wasm_test.mjs', 'tests/adapter_test.c', '.github/workflows/adapter.yml']
     tags: ['adapter-v*']
@@ -45,6 +46,33 @@ jobs:
           cmake --build build
           cp build/npl_adapter.uf2 npl_adapter.uf2
           ls -l npl_adapter.uf2
+
+      # The page (adapter/web) fetches npl_adapter.uf2 from next to itself, and Pages serves the repository's
+      # copy, so keep that copy current: on main only, only if it changed. The firmware has NO Wi-Fi settings in
+      # it (they are added later, in the browser); the check below fails the job if a settings block ever shows up.
+      - name: Check the firmware has no settings in it
+        run: |
+          python3 - <<'PY'
+          import struct
+          d = open('npl_adapter.uf2', 'rb').read()
+          bad = [i for i in range(len(d) // 512) if 0x103FF000 <= struct.unpack('<I', d[i*512+12:i*512+16])[0] < 0x10400000]
+          assert not bad, 'a block in the settings sector: ' + str(bad)
+          assert b'NPLA\x02' not in d, 'a settings block is in the firmware'
+          print('no settings in npl_adapter.uf2')
+          PY
+
+      - name: Keep adapter/web/npl_adapter.uf2 current (main only)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          if ! cmp -s npl_adapter.uf2 adapter/web/npl_adapter.uf2; then
+            cp npl_adapter.uf2 adapter/web/npl_adapter.uf2
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add adapter/web/npl_adapter.uf2
+            git commit -m "adapter: rebuilt npl_adapter.uf2 (no settings) [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
 
       - name: Test the browser page (lobby, browser adapter, settings block against config.h, UF2)
         run: node tests/web_test.mjs

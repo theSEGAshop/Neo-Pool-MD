@@ -131,7 +131,7 @@ void chan_in(chan_t *c, const char *sender, const uint8_t *m, uint16_t n)
     case 'S': if (n >= 6) bridge_relay_in(c->b, &m[3], 3); break;
     case 'A': if (n >= 6) acked(c, get16(&m[4])); break;
     case 'R':
-        if (n >= 8) { acked(c, get16(&m[6])); received(c, get16(&m[4]), &m[8], (uint16_t)(n - 8)); }
+        if (n >= 8 && n - 8 <= LINK_MAX) { acked(c, get16(&m[6])); received(c, get16(&m[4]), &m[8], (uint16_t)(n - 8)); }
         break;
     default: break;
     }

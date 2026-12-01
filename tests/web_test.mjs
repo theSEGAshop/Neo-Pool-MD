@@ -126,6 +126,20 @@ if (checker) {
   check(got.ssid === cfg.ssid && got.pass === cfg.pass && got.broker === cfg.broker && got.port === 1883
         && got.id === cfg.id && got.name === cfg.name, "config.h reads every field the page wrote");
   check(got.sumok === 1, "config.h agrees with the page's checksum");
+  // the Wi-Fi country: the page writes it, the firmware turns it into the driver's value (a | b << 8), unknown = worldwide
+  const cval = (s) => s.charCodeAt(0) | (s.charCodeAt(1) << 8);
+  const ck = (c) => JSON.parse(execFileSync(checker, { input: Buffer.from(NPL.configBlock({ ...cfg, country: c })) }).toString());
+  check(got.country === "XX" && got.cval === cval("XX"), "no country chosen: worldwide");
+  const gb = ck("GB");
+  check(gb.country === "GB" && gb.cval === cval("GB") && gb.sumok === 1 && gb.ssid === cfg.ssid && gb.name === cfg.name, "country GB is written, checksummed, and read as GB");
+  check(ck("gb").country === "GB", "a lower-case country is upper-cased");
+  check(ck("ZZ").country === "XX" && ck("ZZ").cval === cval("XX") && ck("Q").country === "XX" && ck("GBR").country === "XX", "an unknown country falls back to worldwide");
+  check(NPL.COUNTRIES.every((x) => ck(x[0]).cval === cval(x[0]) && ck(x[0]).country === x[0]), "every country the page offers is one the firmware accepts");
+  check(new Set(NPL.COUNTRIES.map((x) => x[0])).size === NPL.COUNTRIES.length && NPL.COUNTRIES[0][0] === "XX", "the country list has no repeats and starts with worldwide");
+  const old = page.slice(); old[5] = old[6] = old[7] = 0; let s = 0; for (let i = 0; i < 200; i++) s += old[i];
+  new DataView(old.buffer).setUint32(200, s >>> 0, true);
+  const og = JSON.parse(execFileSync(checker, { input: Buffer.from(old) }).toString());
+  check(og.sumok === 1 && og.country === "" && og.cval === cval("XX") && og.ssid === cfg.ssid, "an older block (no country byte) still reads, as worldwide");
   const bad = page.slice(); bad[9] ^= 1;
   check(JSON.parse(execFileSync(checker, { input: Buffer.from(bad) }).toString()).sumok === 0, "a damaged block fails the checksum");
 } else console.log("(no gcc: skipped the config.h cross-check)");

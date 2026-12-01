@@ -14,8 +14,8 @@ int main(void)
     memcpy(&c, b, sizeof c);
     for (size_t i = 0; i < offsetof(npl_config_t, sum); i++) sum += b[i];
     printf("{\"size\":%u,\"magic\":%u,\"version\":%u,\"ssid\":\"%s\",\"pass\":\"%s\",\"broker\":\"%s\","
-           "\"port\":%u,\"id\":\"%s\",\"name\":\"%s\",\"sumok\":%d}\n",
+           "\"port\":%u,\"id\":\"%s\",\"name\":\"%s\",\"sumok\":%d,\"country\":\"%s\",\"cval\":%u}\n",
            (unsigned)sizeof c, (unsigned)c.magic, c.version, c.ssid, c.pass, c.broker, c.port, c.id, c.name,
-           sum == c.sum);
+           sum == c.sum, c.country, (unsigned)npl_country_value(c.country));
     return 0;
 }

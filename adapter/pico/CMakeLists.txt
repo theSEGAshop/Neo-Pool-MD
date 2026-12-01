@@ -1,7 +1,16 @@
 cmake_minimum_required(VERSION 3.13)
 
+# The Neo-Pool link adapter for the Raspberry Pi Pico 2 W (RP2350 + CYW43439). A plain Pico W (RP2040, 2 MB
+# flash) will NOT work: the settings live at the end of 4 MB and the page builds RP2350 UF2s.
+#   cmake -B build -DPICO_BOARD=pico2_w -DPICO_SDK_PATH=/path/to/pico-sdk adapter/pico
 set(PICO_BOARD pico2_w CACHE STRING "Board")
-include($ENV{PICO_SDK_PATH}/external/pico_sdk_import.cmake)
+if (NOT PICO_BOARD STREQUAL "pico2_w")
+    message(FATAL_ERROR "PICO_BOARD is '${PICO_BOARD}' (from an old build folder's cache?): this firmware needs pico2_w. Delete the build folder or pass -DPICO_BOARD=pico2_w")
+endif()
+if (DEFINED ENV{PICO_SDK_PATH} AND NOT PICO_SDK_PATH)
+    set(PICO_SDK_PATH $ENV{PICO_SDK_PATH})
+endif()
+include(${PICO_SDK_PATH}/external/pico_sdk_import.cmake)
 
 project(npl_adapter C CXX ASM)
 set(CMAKE_C_STANDARD 11)
