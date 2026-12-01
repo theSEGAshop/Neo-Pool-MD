@@ -304,8 +304,8 @@ int main(void)
     for (;;) {
         if (!wifi) {
             led(false);
-            wifi = cyw43_arch_wifi_connect_timeout_ms(cfg->ssid, cfg->pass[0] ? cfg->pass : NULL,
-                                                      cfg->pass[0] ? CYW43_AUTH_WPA2_AES_PSK : CYW43_AUTH_OPEN, 20000) == 0;
+            wifi = cyw43_arch_wifi_connect_timeout_ms(cfg->ssid, cfg->pass ? cfg->pass : NULL,
+                                                      cfg->pass ? CYW43_AUTH_WPA2_MIXED_PSK : CYW43_AUTH_OPEN, 20000) == 0;
             if (!wifi) { sleep_ms(2000); continue; }
             /* Wi-Fi power saving off (set after every join): steadier ping, less jitter between the consoles.
                The same setting as MicroPython's wlan.config(pm=0xa11140). */
