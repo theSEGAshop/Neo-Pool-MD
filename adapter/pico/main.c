@@ -131,6 +131,7 @@ static bool config_ok(void)
 
 static mqtt_client_t *mq;
 static enum { MQ_IDLE, MQ_RESOLVING, MQ_CONNECTING, MQ_UP } mq_st;
+static int dbg_err = 0;
 static ip_addr_t broker_ip;
 static uint64_t retry_at_us;
 static char client_id[24], t_status[64], t_ctl[64];
@@ -200,6 +201,7 @@ static void on_pub_data(void *arg, const u8_t *data, u16_t len, u8_t flags)
 
 static void mq_drop(void)
 {
+    if (!dbg_err) dbg_err = 4;
     printf("MQTT DROP (was state %d)\n", mq_st);
     room_left();
     if (mq) mqtt_disconnect(mq);
@@ -207,12 +209,12 @@ static void mq_drop(void)
     retry_at_us = time_us_64() + 3000000;              /* try again in 3 s */
 }
 
-
 static void on_connect(mqtt_client_t *client, void *arg, mqtt_connection_status_t status)
 {
     (void)arg;
     printf("MQTT CONNECT STATUS: %d\n", status);
-    if (status != MQTT_CONNECT_ACCEPTED) { if (mq_st != MQ_IDLE) mq_drop(); return; }
+    if (status != MQTT_CONNECT_ACCEPTED) { dbg_err = 3; if (mq_st != MQ_IDLE) mq_drop(); return; }
+    dbg_err = 0;
     mq_st = MQ_UP;
     mqtt_set_inpub_callback(client, on_pub_start, on_pub_data, NULL);
     mqtt_subscribe(client, t_ctl, 0, NULL, NULL);      /* the room the page gives us (retained) */
@@ -223,26 +225,25 @@ static void on_connect(mqtt_client_t *client, void *arg, mqtt_connection_status_
 static void connect_now(void)
 {
     if (!mq) mq = mqtt_client_new();
-    if (!mq) { mq_drop(); return; }
+    if (!mq) { dbg_err = 2; mq_drop(); return; }
     struct mqtt_connect_client_info_t ci;
     memset(&ci, 0, sizeof ci);
     ci.client_id = client_id;
     ci.keep_alive = 30;
     ci.will_topic = t_status; ci.will_msg = "0"; ci.will_qos = 0; ci.will_retain = 1;
     mq_st = MQ_CONNECTING;
-    if (mqtt_client_connect(mq, &broker_ip, cfg->port ? cfg->port : 1883, on_connect, NULL, &ci) != ERR_OK) mq_drop();
+    if (mqtt_client_connect(mq, &broker_ip, cfg->port ? cfg->port : 1883, on_connect, NULL, &ci) != ERR_OK) { dbg_err = 2; mq_drop(); }
 }
 
 static void on_dns(const char *name, const ip_addr_t *ip, void *arg)
 {
     (void)name; (void)arg;
     if (mq_st != MQ_RESOLVING) return;
-    if (!ip) { printf("DNS FAIL: %s\n", name); mq_drop(); return; }
+    if (!ip) { dbg_err = 1; printf("DNS FAIL: %s\n", name); mq_drop(); return; }
     printf("DNS OK: %s -> %s\n", name, ipaddr_ntoa(ip));
     broker_ip = *ip;
     connect_now();
 }
-
 static void mq_start(void)
 {
     if (ipaddr_aton(cfg->broker, &broker_ip)) { connect_now(); return; }
@@ -259,7 +260,7 @@ static void led_frame(bool wifi)
     const uint32_t ms = to_ms_since_boot(get_absolute_time());
     bool on;
     if (!wifi) on = false;
-    else if (mq_st != MQ_UP) on = (ms / 500) & 1;                      /* slow blink */
+    else if (mq_st != MQ_UP) on = dbg_err ? (((ms % 2000) / 250 < (uint32_t)dbg_err) && (((ms % 2000) % 250) < 120)) : ((ms / 500) & 1);
     else if (!room[0]) on = (ms % 2000) < 80;                          /* ready: pair in the page */
     else switch (led_state) {
         case 3:  on = true; break;                                     /* linked */
