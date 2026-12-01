@@ -272,6 +272,7 @@ static void led_frame(bool wifi)
 int main(void)
 {
     stdio_init_all();
+    sleep_ms(1500);   /* gives Windows 1.5s to enumerate USB Serial (COMx) before Wi-Fi starts */
                 cyw43_wifi_pm(&cyw43_state, cyw43_pm_value(CYW43_NO_POWERSAVE_MODE, 200, 1, 1, 10));
             printf("WIFI UP! IP: %s\n", ip4addr_ntoa(netif_ip4_addr(netif_default)));
             retry_at_us = 0;
