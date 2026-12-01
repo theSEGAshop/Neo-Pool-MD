@@ -177,6 +177,8 @@ footer a { color: var(--chalk); }
         <summary>More settings</summary>
         <label for="fAid">Adapter ID (use the ID of an adapter you set up on another computer)</label>
         <div class="row"><input id="fAid" maxlength="8" spellcheck="false"><button class="plain narrow" id="bNewAid" type="button">New</button></div>
+        <label for="fCountry">Wi-Fi country (sets the channels the adapter may use; "Other" if yours isn't listed)</label>
+        <select id="fCountry"></select>
         <label for="fBroker">Message server</label>
         <select id="fBroker"></select>
         <label for="fFw">Firmware file (if the page can't load npl_adapter.uf2 by itself)</label>
@@ -322,10 +324,21 @@ var NPL = (function () {
   /* ---- the adapter's settings block and its UF2 (adapter/pico/config.h) ---- */
   var CONFIG_MAGIC = 0x414C504E, CONFIG_VERSION = 2, FLASH = 0x10000000;
   var CONFIG_ADDR = FLASH + 4 * 1024 * 1024 - 4096, CONFIG_SIZE = 204;
+  /* the Wi-Fi countries the adapter's driver knows (same codes as NPL_COUNTRY_CODES in adapter/pico/config.h);
+     XX = worldwide. Written at byte 5 of the settings block. */
+  var COUNTRIES = [["XX", "Other / worldwide"], ["GB", "United Kingdom"], ["US", "United States"], ["CA", "Canada"], ["AU", "Australia"],
+    ["NZ", "New Zealand"], ["DE", "Germany"], ["FR", "France"], ["ES", "Spain"], ["IT", "Italy"], ["NL", "Netherlands"], ["BE", "Belgium"],
+    ["AT", "Austria"], ["CH", "Switzerland"], ["SE", "Sweden"], ["NO", "Norway"], ["DK", "Denmark"], ["FI", "Finland"], ["PL", "Poland"],
+    ["PT", "Portugal"], ["CZ", "Czech Republic"], ["GR", "Greece"], ["HU", "Hungary"], ["TR", "Turkey"], ["ZA", "South Africa"],
+    ["JP", "Japan"], ["KR", "South Korea"], ["CN", "China"], ["HK", "Hong Kong"], ["TW", "Taiwan"], ["SG", "Singapore"], ["IN", "India"],
+    ["BR", "Brazil"], ["MX", "Mexico"]];
+  function countryOk(c) { return COUNTRIES.some(function (x) { return x[0] === c; }); }
   function configBlock(c) {
     var b = new Uint8Array(256).fill(0xFF), v = new DataView(b.buffer);
     b.fill(0, 0, CONFIG_SIZE);
     v.setUint32(0, CONFIG_MAGIC, true); b[4] = CONFIG_VERSION;
+    var cc = String(c.country || "XX").toUpperCase(); if (!countryOk(cc)) cc = "XX";
+    b[5] = cc.charCodeAt(0); b[6] = cc.charCodeAt(1);      /* b[7] stays 0: NUL */
     function put(off, n, s) { var u = utf8(s || ""); b.set(u.subarray(0, n - 1), off); }
     put(8, 33, c.ssid); put(41, 65, c.pass); put(106, 64, c.broker);
     v.setUint16(170, c.port || 1883, true);
@@ -738,7 +751,7 @@ var NPL = (function () {
     if (this.ackDue && now - this.ackSince >= 60) { this.raw("A", [this.rxNext >> 8 & 255, this.rxNext & 255]); this.ackDue = false; }
   };
 
-  return { BROKERS: BROKERS, PREFIX: PREFIX, Mqtt: Mqtt, VAdapter: VAdapter, Gift: Gift, GiftProto: GiftProto, earned: earned, fletcher: fletcher, topicMatch: topicMatch, configBlock: configBlock, buildUf2: buildUf2,
+  return { BROKERS: BROKERS, PREFIX: PREFIX, Mqtt: Mqtt, VAdapter: VAdapter, Gift: Gift, GiftProto: GiftProto, earned: earned, fletcher: fletcher, topicMatch: topicMatch, configBlock: configBlock, buildUf2: buildUf2, COUNTRIES: COUNTRIES,
            uf2Blocks: uf2Blocks, uf2Pack: uf2Pack, Lobby: Lobby, newAdapterId: newAdapterId, newRoom: newRoom, newUid: newUid,
            CONFIG_ADDR: CONFIG_ADDR, RP2350_ARM_S: RP2350_ARM_S };
 })();
@@ -763,6 +776,14 @@ if (typeof module !== "undefined") module.exports = NPL;
     var o = document.createElement("option"); o.value = k; o.textContent = NPL.BROKERS[k].name; $("fBroker").appendChild(o);
   });
   $("fBroker").value = brokerKey;
+  var country = store.get("country", "");
+  if (!NPL.COUNTRIES.some(function (x) { return x[0] === country; })) {      /* first visit: guess from the browser's language, else worldwide */
+    var m = /[-_]([A-Za-z]{2})$/.exec(navigator.language || ""); country = m ? m[1].toUpperCase() : "XX";
+    if (!NPL.COUNTRIES.some(function (x) { return x[0] === country; })) country = "XX";
+  }
+  NPL.COUNTRIES.forEach(function (x) { var o = document.createElement("option"); o.value = x[0]; o.textContent = x[1]; $("fCountry").appendChild(o); });
+  $("fCountry").value = country;
+  $("fCountry").onchange = function () { country = $("fCountry").value; store.set("country", country); };
   function playerName() { return ($("fName").value.trim() || "PLAYER").toUpperCase().slice(0, 16); }
 
   var lobby = null, savedPeer = null;
@@ -802,7 +823,7 @@ if (typeof module !== "undefined") module.exports = NPL;
     if (pass && (pass.length < 8 || pass.length > 63)) { setupNote("Wi-Fi passwords are 8 to 63 characters.", true); $("fPass").focus(); return; }
     var b = NPL.BROKERS[brokerKey];
     firmware().then(function (fw) {
-      var page = NPL.configBlock({ ssid: ssid, pass: pass, broker: b.host, port: b.port, id: aid, name: playerName() });
+      var page = NPL.configBlock({ ssid: ssid, pass: pass, broker: b.host, port: b.port, id: aid, name: playerName(), country: country });
       built = NPL.buildUf2(fw, page);
       var a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([built], { type: "application/octet-stream" }));

@@ -56,6 +56,7 @@ static bool ring_put(ring_t *q, const uint8_t *f, uint16_t n)
 static int ring_get(ring_t *q, uint8_t *f)
 {
     if (q->w == q->r) return -1;
+    __dmb();                                           /* see the frame's bytes only after seeing w move */
     const uint32_t i = q->r % RING;
     const int n = q->n[i];
     memcpy(f, q->f[i], n);
@@ -138,6 +139,7 @@ static uint64_t mq_started_us;
 static char client_id[24], t_status[64], t_ctl[64];
 static char room[17], t_pub[64], t_sub[64];
 static bool room_live;                  /* subscribed to the room and told core 1 */
+static bool room_sub_pending;           /* SUBSCRIBE sent, SUBACK not yet back */
 static char in_topic[96]; static uint8_t in_buf[FMAX]; static uint16_t in_n; static bool in_skip;
 
 static void post(const uint8_t *f, uint16_t n) { while (!ring_put(&to_link, f, n)) tight_loop_contents(); }
@@ -150,7 +152,8 @@ static void room_left(void)
 static void on_room_sub(void *arg, err_t err)
 {
     (void)arg;
-    if (err != ERR_OK || !room[0]) return;
+    room_sub_pending = false;
+    if (err != ERR_OK || !room[0] || room_live) return;
     const uint16_t ep = (uint16_t)(time_us_32() ^ (time_us_32() >> 16));
     const uint8_t u[3] = { 'U', (uint8_t)(ep >> 8), (uint8_t)ep };
     post(u, 3);                                        /* core 1: in the room, a new epoch */
@@ -164,14 +167,14 @@ static void set_room(const uint8_t *p, uint16_t n)    /* the page has (un)paired
     char r[17]; uint16_t k = 0;
     for (uint16_t i = 0; i < n && k < 16; i++) if (room_ok((char)p[i])) r[k++] = (char)p[i];
     r[k] = 0;
-    if (!strcmp(r, room) && (room_live || !room[0])) return;
+    if (!strcmp(r, room) && (room_live || room_sub_pending || !room[0])) return;
     if (room[0] && mq && mq_st == MQ_UP) mqtt_unsubscribe(mq, t_sub, NULL, NULL);
     room_left();
     strcpy(room, r);
     if (!room[0]) return;
     snprintf(t_pub, sizeof t_pub, PREFIX "room/%s/%s", room, cfg->id);
     snprintf(t_sub, sizeof t_sub, PREFIX "room/%s/+", room);
-    if (mq && mq_st == MQ_UP) mqtt_subscribe(mq, t_sub, 0, on_room_sub, NULL);
+    if (mq && mq_st == MQ_UP && mqtt_subscribe(mq, t_sub, 0, on_room_sub, NULL) == ERR_OK) room_sub_pending = true;
 }
 
 static void on_pub_start(void *arg, const char *topic, u32_t tot_len)
@@ -205,8 +208,8 @@ static void mq_drop(void)
     if (!dbg_err) dbg_err = 4;
     printf("MQTT DROP (was state %d)\n", mq_st);
     room_left();
+    mq_st = MQ_IDLE;                                   /* first: mqtt_disconnect() calls on_connect() again */
     if (mq) mqtt_disconnect(mq);
-    mq_st = MQ_IDLE;
     retry_at_us = time_us_64() + 3000000;              /* try again in 3 s */
 }
 
@@ -214,13 +217,18 @@ static void on_connect(mqtt_client_t *client, void *arg, mqtt_connection_status_
 {
     (void)arg;
     printf("MQTT CONNECT STATUS: %d\n", status);
-    if (status != MQTT_CONNECT_ACCEPTED) { dbg_err = 3; if (mq_st != MQ_IDLE) mq_drop(); return; }
+    if (status != MQTT_CONNECT_ACCEPTED) {
+        if (mq_st == MQ_IDLE) return;                  /* our own mq_drop() closing it */
+        dbg_err = (status >= MQTT_CONNECT_REFUSED_PROTOCOL_VERSION && status <= MQTT_CONNECT_REFUSED_NOT_AUTHORIZED_) ? 3 : 4;
+        mq_drop(); return;
+    }
     dbg_err = 0;
     mq_st = MQ_UP;
     mqtt_set_inpub_callback(client, on_pub_start, on_pub_data, NULL);
     mqtt_subscribe(client, t_ctl, 0, NULL, NULL);      /* the room the page gives us (retained) */
     mqtt_publish(client, t_status, "1", 1, 0, 1, NULL, NULL);
-    if (room[0]) mqtt_subscribe(client, t_sub, 0, on_room_sub, NULL);   /* back in after a drop */
+    room_sub_pending = false;
+    if (room[0] && mqtt_subscribe(client, t_sub, 0, on_room_sub, NULL) == ERR_OK) room_sub_pending = true;   /* back in after a drop */
 }
 
 static void connect_now(void)
@@ -255,7 +263,13 @@ static void mq_start(void)
     else if (e != ERR_INPROGRESS) mq_drop();
 }
 
-static void led(bool on) { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on); gpio_put(PIN_LED, on); }
+static void led(bool on)
+{
+    static int last = -1;                              /* the CYW43 LED is an SPI command: only send changes */
+    if (last == (int)on) return;
+    last = on;
+    cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on); gpio_put(PIN_LED, on);
+}
 
 static void led_frame(bool wifi)
 {
@@ -276,9 +290,6 @@ int main(void)
 {
     stdio_init_all();
     sleep_ms(1500);   /* gives Windows 1.5s to enumerate USB Serial (COMx) before Wi-Fi starts */
-                cyw43_wifi_pm(&cyw43_state, cyw43_pm_value(CYW43_NO_POWERSAVE_MODE, 200, 1, 1, 10));
-            printf("WIFI UP! IP: %s\n", ip4addr_ntoa(netif_ip4_addr(netif_default)));
-            retry_at_us = 0;
     /* the console lines first: inputs, output value 0, no pulls (the level shifter pulls them up) */
     const uint32_t all = (0x0Fu << PIN_D0) | (1u << PIN_PEER) | (1u << PIN_OURS);
     gpio_init_mask(all);
@@ -290,8 +301,13 @@ int main(void)
     gpio_put(PIN_LED, 0);
     multicore_launch_core1(core1_main);                /* the console is looked after from now on */
 
-    if (cyw43_arch_init()) for (;;) tight_loop_contents();
-    if (!config_ok()) {                                /* no settings: fast flicker, the console side still idles */
+    /* the Wi-Fi country comes from the settings ("" / unknown: worldwide); read it before init, which needs it */
+    const bool have_cfg = config_ok();
+    const uint32_t country = npl_country_value(have_cfg ? cfg->country : "");
+    printf("Wi-Fi country %c%c\n", (char)(country & 0xFF), (char)(country >> 8));
+    if (cyw43_arch_init_with_country(country)) { printf("CYW43 INIT FAILED\n"); for (;;) tight_loop_contents(); }
+    if (!have_cfg) {                                /* no settings: fast flicker, the console side still idles */
+        printf("NO SETTINGS at flash+0x%x (magic %08lx): make the .uf2 with the browser page\n", CONFIG_OFFSET, (unsigned long)cfg->magic);
         for (;;) { led((to_ms_since_boot(get_absolute_time()) / 60) & 1); sleep_ms(10); }
     }
     snprintf(client_id, sizeof client_id, "npl-%s-%04x", cfg->id, (unsigned)(time_us_32() & 0xFFFF));
@@ -304,12 +320,20 @@ int main(void)
     for (;;) {
         if (!wifi) {
             led(false);
-            wifi = cyw43_arch_wifi_connect_timeout_ms(cfg->ssid, cfg->pass ? cfg->pass : NULL,
-                                                      cfg->pass ? CYW43_AUTH_WPA2_MIXED_PSK : CYW43_AUTH_OPEN, 20000) == 0;
-            if (!wifi) { sleep_ms(2000); continue; }
+            cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);     /* start clean after a drop */
+            printf("WIFI: joining \"%s\"...\n", cfg->ssid);
+            const bool open = cfg->pass[0] == 0;           /* pass is an array: test its first char, not the pointer */
+            const int rc = cyw43_arch_wifi_connect_timeout_ms(cfg->ssid, open ? NULL : cfg->pass,
+                                                              open ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_MIXED_PSK, 20000);
+            wifi = rc == 0;
+            if (!wifi) {
+                printf("WIFI FAIL: rc=%d link=%d\n", rc, cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA));
+                sleep_ms(2000); continue;
+            }
             /* Wi-Fi power saving off (set after every join): steadier ping, less jitter between the consoles.
                The same setting as MicroPython's wlan.config(pm=0xa11140). */
             cyw43_wifi_pm(&cyw43_state, cyw43_pm_value(CYW43_NO_POWERSAVE_MODE, 200, 1, 1, 10));
+            printf("WIFI UP! IP: %s\n", ip4addr_ntoa(netif_ip4_addr(netif_default)));
             retry_at_us = 0;
         }
         cyw43_arch_poll();
