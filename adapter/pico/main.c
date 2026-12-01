@@ -134,6 +134,7 @@ static enum { MQ_IDLE, MQ_RESOLVING, MQ_CONNECTING, MQ_UP } mq_st;
 static int dbg_err = 0;
 static ip_addr_t broker_ip;
 static uint64_t retry_at_us;
+static uint64_t mq_started_us;
 static char client_id[24], t_status[64], t_ctl[64];
 static char room[17], t_pub[64], t_sub[64];
 static bool room_live;                  /* subscribed to the room and told core 1 */
@@ -246,6 +247,7 @@ static void on_dns(const char *name, const ip_addr_t *ip, void *arg)
 }
 static void mq_start(void)
 {
+    mq_started_us = time_us_64();
     if (ipaddr_aton(cfg->broker, &broker_ip)) { connect_now(); return; }
     mq_st = MQ_RESOLVING;
     const err_t e = dns_gethostbyname(cfg->broker, &broker_ip, on_dns, NULL);
@@ -316,7 +318,8 @@ int main(void)
             mq_drop(); wifi = false; continue;
         }
         if (mq_st == MQ_UP && mq && !mqtt_client_is_connected(mq)) mq_drop();   /* the server went away */
-        if (mq_st == MQ_IDLE && now >= retry_at_us) mq_start();
+        if ((mq_st == MQ_RESOLVING || mq_st == MQ_CONNECTING) && now - mq_started_us > 10000000) mq_drop();
+        if (mq_st == MQ_IDLE && now >= retry_at_us && netif_default && !ip4_addr_isany_val(*netif_ip4_addr(netif_default))) mq_start();
         if (mq_st == MQ_UP && room_live) {
             /* core 1's messages to the room, while the client has room for them */
             for (int k = 0; k < 8; k++) {
