@@ -329,5 +329,6 @@ int main(void)
             while (ring_get(&to_net, f) >= 0) {}       /* nowhere to send them */
         }
         led_frame(wifi);
+        sleep_ms(1);
     }
 }
