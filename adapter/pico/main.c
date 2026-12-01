@@ -200,15 +200,18 @@ static void on_pub_data(void *arg, const u8_t *data, u16_t len, u8_t flags)
 
 static void mq_drop(void)
 {
+    printf("MQTT DROP (was state %d)\n", mq_st);
     room_left();
     if (mq) mqtt_disconnect(mq);
     mq_st = MQ_IDLE;
     retry_at_us = time_us_64() + 3000000;              /* try again in 3 s */
 }
 
+
 static void on_connect(mqtt_client_t *client, void *arg, mqtt_connection_status_t status)
 {
     (void)arg;
+    printf("MQTT CONNECT STATUS: %d\n", status);
     if (status != MQTT_CONNECT_ACCEPTED) { if (mq_st != MQ_IDLE) mq_drop(); return; }
     mq_st = MQ_UP;
     mqtt_set_inpub_callback(client, on_pub_start, on_pub_data, NULL);
@@ -234,7 +237,8 @@ static void on_dns(const char *name, const ip_addr_t *ip, void *arg)
 {
     (void)name; (void)arg;
     if (mq_st != MQ_RESOLVING) return;
-    if (!ip) { mq_drop(); return; }
+    if (!ip) { printf("DNS FAIL: %s\n", name); mq_drop(); return; }
+    printf("DNS OK: %s -> %s\n", name, ipaddr_ntoa(ip));
     broker_ip = *ip;
     connect_now();
 }
@@ -267,6 +271,10 @@ static void led_frame(bool wifi)
 
 int main(void)
 {
+    stdio_init_all();
+                cyw43_wifi_pm(&cyw43_state, cyw43_pm_value(CYW43_NO_POWERSAVE_MODE, 200, 1, 1, 10));
+            printf("WIFI UP! IP: %s\n", ip4addr_ntoa(netif_ip4_addr(netif_default)));
+            retry_at_us = 0;
     /* the console lines first: inputs, output value 0, no pulls (the level shifter pulls them up) */
     const uint32_t all = (0x0Fu << PIN_D0) | (1u << PIN_PEER) | (1u << PIN_OURS);
     gpio_init_mask(all);
