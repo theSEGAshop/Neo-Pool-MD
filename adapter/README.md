@@ -93,6 +93,10 @@ page; see `emu/README.md`; nothing to set up, so step 1 is only your name).
    Then on both Mega Drives: Options > LINK PLAY, one HOST and one JOIN.
 
 The pairing stays until either player presses "End the pairing", so the page can be closed during play.
+The Wi-Fi country (under More settings; it defaults from your browser's language, "Other / worldwide" if unknown) sets which
+channels the adapter may use: a router on channel 12 or 13 needs the right country (UK: United Kingdom). It is stored in the
+adapter file; adapter files made before this option existed simply use worldwide.
+
 The adapter ID (under More settings) ties the page to your adapter; to use another computer, type the same
 ID there. The page needs `npl_adapter.uf2` next to it; opened from a file on your PC, choose the firmware
 under More settings.
