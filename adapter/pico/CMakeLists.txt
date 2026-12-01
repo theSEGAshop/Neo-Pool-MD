@@ -27,3 +27,6 @@ target_link_libraries(npl_adapter
 # lwIP's options for a small polled client
 target_include_directories(npl_adapter PRIVATE ${CMAKE_CURRENT_LIST_DIR}/lwip)
 pico_add_extra_outputs(npl_adapter)
+pico_enable_stdio_usb(npl_adapter 1)
+pico_enable_stdio_uart(npl_adapter 0)
+
