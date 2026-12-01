@@ -129,12 +129,17 @@ jobs:
           path: art
       - name: The page and what it loads
         run: |
-          mkdir site
-          cp adapter/web/neopool_link.html site/index.html
-          cp adapter/web/npl_items.js site/
-          cp art/npl_adapter/npl_adapter.uf2 art/npl_emu/npl_emu.js art/npl_emu/npl_emu.wasm site/
-          if [ -f adapter/web/neopool.bin ]; then cp adapter/web/neopool.bin site/; fi
-          ls -l site
+          # Publish the link page and everything it fetches both at the Pages root
+          # (https://…/Neo-Pool-MD/) and at /adapter/web/ (the old repo-path URL).
+          mkdir -p site/adapter/web
+          for dest in site site/adapter/web; do
+            cp adapter/web/neopool_link.html "$dest/index.html"
+            cp adapter/web/neopool_link.html "$dest/neopool_link.html"
+            cp adapter/web/npl_items.js "$dest/"
+            cp art/npl_adapter/npl_adapter.uf2 art/npl_emu/npl_emu.js art/npl_emu/npl_emu.wasm "$dest/"
+            if [ -f adapter/web/neopool.bin ]; then cp adapter/web/neopool.bin "$dest/"; fi
+          done
+          ls -lR site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
