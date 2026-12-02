@@ -35,6 +35,12 @@ settings block (read back by the firmware's own C header) and the UF2 builder.
 
 ## Wiring
 
+**Wiring diagram:** a print-quality pinout of the Pico 2 W, the level shifter and both views of the DB9 (console port and the end of your extension lead), so the plug isn't read backwards:
+
+![Neo-Pool-MD Link Adapter wiring](wiring/npl_adapter_wiring.svg)
+
+[SVG](wiring/npl_adapter_wiring.svg) · a 2400px PNG is produced by [`wiring/build_diagram.py`](wiring/build_diagram.py)
+
 ```
 console port 2 (DB9)          level shifter            Pico 2 W
 pin 1  D0  ------------------ HV1 | LV1 ------------- GP2  (pin 4)
