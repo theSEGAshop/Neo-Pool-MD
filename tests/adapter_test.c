@@ -30,9 +30,10 @@ static uint32_t rng = 1;
 static uint32_t rnd(uint32_t n) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng % n; }
 
 /* ---- the cable (as in link_test.c) ---- */
-typedef struct { bool low[2]; uint64_t released; uint8_t rise; } line_t;
+typedef struct { bool low[2]; uint64_t released; uint32_t rise; } line_t;
 static line_t lines[2][6];            /* cable 0: console A - adapter A; cable 1: console B - adapter B */
 static bool unplugged;
+static bool one_way;                  /* cable 0: the adapter's pulls never reach console A (its read side works) */
 
 typedef struct {
     game_t g; table_t t; uint8_t breaker;
@@ -66,13 +67,18 @@ static console_t *cur;
 static bool in_console;
 static int corrupt_joiner_at = -1;    /* make the joiner's table differ after this action (a desync) */
 
-static void yield(void) { if (!in_console) return; cur->clock++; swapcontext(&cur->ctx, &sched_ctx); }
+/* time: a console's read of its port takes S ticks, an adapter's AR ticks. S = AR = 1 is the old test (an adapter
+   as slow as a console); a Pico 2 W reads its pins ~50-100 times faster than a Mega Drive (S = 60, AR = 1). A
+   released line rises within RISE ticks (pull-ups and cable). */
+static uint32_t S = 1, AR = 1, RISE = 6;
+static void yield(void) { if (!in_console) return; cur->clock += cur->id < 2 ? S : AR; swapcontext(&cur->ctx, &sched_ctx); }
 
 static int level(int cab, int i, int me, uint64_t t)
 {
     line_t *ln = &lines[cab][i];
     if (unplugged) return i < 4 ? !ln->low[me] : 1;
-    if (ln->low[0] || ln->low[1]) return 0;
+    if (one_way && cab == 0 && me == 0) { if (ln->low[0]) return 0; }
+    else if (ln->low[0] || ln->low[1]) return 0;
     return t >= ln->released + ln->rise;
 }
 static uint8_t hw_read(void *p)
@@ -89,7 +95,7 @@ static void pull(int cab, int i, int me, bool low, uint64_t t)
     line_t *ln = &lines[cab][i];
     if (ln->low[me] == low) return;
     ln->low[me] = low;
-    if (!low) { ln->released = t; ln->rise = (uint8_t)(1 + rnd(6)); }
+    if (!low) { ln->released = t; ln->rise = 1 + rnd(RISE); }
 }
 static void hw_set(void *p, uint8_t low)
 {
@@ -114,7 +120,7 @@ static void deliver(int to, const uint8_t *f, uint16_t n, uint64_t now)
         if (in_n[to] >= 512 || n > sizeof inbox[0][0].f) return;
         if (copies) dup_msgs++;
         rframe_t *r = &inbox[to][in_n[to]++];
-        r->at = now + 2000 + rnd(6000); r->n = (uint8_t)n; memcpy(r->f, f, n);   /* any order */
+        r->at = now + (2000 + rnd(6000)) * S; r->n = (uint8_t)n; memcpy(r->f, f, n);   /* any order */
     }
 }
 
@@ -276,16 +282,17 @@ static bool server_out(void *ctx, const uint8_t *m, uint16_t n)
     return true;                                       /* the server takes it (and may lose it) */
 }
 static bool bridge_out(void *ctx, const uint8_t *f, uint16_t n) { return chan_from_bridge((chan_t *)ctx, f, n); }
-static uint32_t ms_of(uint64_t clock) { return (uint32_t)(clock * 1667 / 100000); }   /* 1000 ticks = 16.67 ms */
+static uint32_t ms_of(uint64_t clock) { return (uint32_t)(clock * 1667 / (100000ull * S)); }   /* 1000 ticks = 16.67 ms */
 
 static void adapter_main(void)
 {
     console_t *c = cur;
     const int a = c->id - 2;
     bridge_init(&B[a], hw_read, hw_set, c, bridge_out, &CH[a]);
+    if (S > 1) bridge_set_timing(&B[a], (uint16_t)(S * 11 / 2 / AR), (uint8_t)(S / 5 / AR));   /* as the Pico: 60 us, 2 us */
     chan_init(&CH[a], &B[a], server_out, (void *)(intptr_t)a);
     bool up = false;
-    uint64_t next = c->clock + 1000;
+    uint64_t next = c->clock + 1000 * S;
     for (;;) {
         const bool want = relay_ok && c->clock >= adapter_start[a];
         if (want != up) {
@@ -303,7 +310,7 @@ static void adapter_main(void)
         const uint64_t t = c->clock;
         bridge_service(&B[a], 8);
         if (c->clock == t) yield();
-        if (c->clock >= next) { next += 1000; bridge_frame(&B[a]); c->frames++; }
+        if (c->clock >= next) { next += 1000 * S; bridge_frame(&B[a]); c->frames++; }
     }
 }
 
@@ -329,15 +336,15 @@ static void setup(uint32_t seed, uint8_t mode, uint8_t n, uint8_t h, int games)
 {
     rng = seed;
     memset(lines, 0, sizeof lines);
-    unplugged = false; relay_ok = true;
+    unplugged = false; one_way = false; relay_ok = true;
     in_n[0] = in_n[1] = 0; joined[0] = joined[1] = false; lost_msgs = dup_msgs = 0;
     console_start[0] = console_start[1] = 0;
-    adapter_start[0] = 2000; adapter_start[1] = 30000;  /* the adapters reach the relay at different times */
+    adapter_start[0] = 2000 * S; adapter_start[1] = 30000 * S;  /* the adapters reach the relay at different times */
     for (int i = 2; i < 4; i++) {                       /* the adapters: the other end of each cable */
         console_t *c = &C[i];
         memset(c, 0, sizeof *c);
         c->id = i; c->cable = i - 2; c->side = 1;
-        c->clock = rnd(5000);
+        c->clock = rnd(5000) * S;
         getcontext(&c->ctx);
         c->ctx.uc_stack.ss_sp = stacks[i]; c->ctx.uc_stack.ss_size = sizeof stacks[i];
         c->ctx.uc_link = &sched_ctx;
@@ -347,8 +354,8 @@ static void setup(uint32_t seed, uint8_t mode, uint8_t n, uint8_t h, int games)
         console_t *c = &C[i];
         memset(c, 0, sizeof *c);
         c->id = i; c->host = i == 0; c->cable = i; c->side = 0;
-        c->frame_len = i ? 1001 : 999;
-        c->clock = i ? 4000 + rnd(9000) : 0;
+        c->frame_len = (i ? 1001 : 999) * S;
+        c->clock = i ? (4000 + rnd(9000)) * S : 0;
         c->next_vbl = c->clock + c->frame_len;
         c->build = 0xC0FFEE;
         c->mode = mode; c->n = n; c->h = h; c->games_target = games;
@@ -445,6 +452,21 @@ int main(void)
     printf("  %-28s connected %d/%d, adapters armed %d/%d\n", "both HOST", net_connected(&C[0].N), net_connected(&C[1].N), B[0].armed, B[1].armed);
     CHECK(!net_connected(&C[0].N) && !net_connected(&C[1].N) && !B[0].armed && !B[1].armed, "both HOST: linked anyway");
 
+    /* Daniel's hardware log (Dec 2026): console HOST, adapter armed and stuck in READY with its lines at 0010
+       (D0 the console's, D1+D3 its own, D2 high: the console never got ready), no restarts, packets from the
+       other adapter piling up. Exactly what happens when the adapter's pulls don't reach its console: the
+       adapter saw the console's D0 (so it is armed and READY), the console never sees D1 and stays in BEACON. */
+    setup(40, GM_NINE, 2, 1, 1);
+    one_way = true;
+    run(900);
+    {
+        const uint8_t seen = (uint8_t)(level(0, 0, 1, ~0ull) | level(0, 1, 1, ~0ull) << 1 | level(0, 2, 1, ~0ull) << 2 | level(0, 3, 1, ~0ull) << 3);
+        printf("  %-28s adapter A armed %d state %d lines %d%d%d%d restarts %u, console A state %d, status %u\n", "adapter's pulls lost",
+               B[0].armed, B[0].L.state, seen & 1, (seen >> 1) & 1, (seen >> 2) & 1, (seen >> 3) & 1, (unsigned)B[0].L.resyncs, C[0].L.state, bridge_status(&B[0]));
+        CHECK(B[0].armed && B[0].L.state == LK_READY && C[0].L.state == LK_BEACON && seen == 0x04 && B[0].L.resyncs == 0 && bridge_status(&B[0]) == 2,
+              "adapter's pulls lost: not the hardware log's state");
+    }
+
     /* the server connection drops in the middle of a game: lost on both, nothing counted */
     setup(35, GM_NINE, 2, 1, 50);
     run(2500);
@@ -454,6 +476,28 @@ int main(void)
     printf("  %-28s playing %d, lost %d/%d\n", "server drops mid-game", playing, C[0].N.lost, C[1].N.lost);
     CHECK(playing && C[0].N.lost && C[1].N.lost && C[0].ended && C[1].ended, "relay drop: the game did not end on both");
     CHECK(games_played(&C[0].sv, 0) == 0 && games_played(&C[1].sv, 1) == 0, "relay drop: a lost game was counted");
+
+    /* a fast adapter (a Pico 2 W reads its pins ~60 times as often as the Mega Drive does: S = 60 ticks a console
+       read, ~11 us) with lines that take up to RISE ticks to rise once let go: the consoles must still link
+       through it. Without bridge_set_timing (12 reads = ~2 us of settling) this stalled at status 2 from a rise
+       of ~3 console reads (180 ticks): the adapter read nibbles before released lines had risen, every frame
+       failed its CRC and the link went back to BEACON over and over. */
+    {
+        static const uint32_t rises[] = { 60, 300 };
+        for (unsigned k = 0; k < sizeof rises / sizeof rises[0]; k++) {
+            S = 60; AR = 1; RISE = rises[k];
+            setup(36 + k, GM_NINE, 2, 1, 1);
+            run(700);
+            const link_t *la = &B[0].L, *lb = &B[1].L;
+            printf("  fast adapter, rise %3u: connected %d/%d, adapter links ok %u/%u bad %u/%u resyncs %u/%u, status %u/%u\n",
+                   (unsigned)RISE, net_connected(&C[0].N), net_connected(&C[1].N), (unsigned)la->frames_ok, (unsigned)lb->frames_ok,
+                   (unsigned)la->frames_bad, (unsigned)lb->frames_bad, (unsigned)la->resyncs, (unsigned)lb->resyncs,
+                   bridge_status(&B[0]), bridge_status(&B[1]));
+            CHECK(net_connected(&C[0].N) && net_connected(&C[1].N) && bridge_status(&B[0]) == 3 && bridge_status(&B[1]) == 3,
+                  "fast adapter (rise %u): the consoles did not link", (unsigned)RISE);
+        }
+        S = 1; AR = 1; RISE = 6;
+    }
 
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

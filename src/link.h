@@ -64,6 +64,11 @@ typedef struct {
     /* statistics */
     uint32_t moves, frames_ok, frames_bad, packets_in, packets_out, resyncs;
     uint32_t bytes;                /* frame bytes received */
+
+    /* reading the lines (link_init sets a console's: 12 and 1). A link adapter reads its pins far faster than
+       a Mega Drive (a Pico 2 W ~100 times), so it sets these to the same time, not the same count. */
+    uint16_t settle_reads;         /* reads after the other's strobe moved before the bus is read */
+    uint8_t  edge_reads;           /* further reads that must agree before a strobe change counts (not a glitch) */
 } link_t;
 
 void link_init(link_t *l, uint8_t (*rd)(void *), void (*set)(void *, uint8_t), void *ctx);

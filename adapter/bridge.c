@@ -17,6 +17,12 @@ void bridge_init(bridge_t *b, uint8_t (*rd)(void *), void (*set)(void *, uint8_t
     b->sent_role = 0xFE;
 }
 
+void bridge_set_timing(bridge_t *b, uint16_t settle_reads, uint8_t edge_reads)
+{
+    b->L.settle_reads = settle_reads ? settle_reads : 1;
+    b->L.edge_reads = edge_reads ? edge_reads : 1;
+}
+
 static void q_clear(bridge_t *b) { b->qh = b->qn = 0; b->held = false; }
 
 static void disarm(bridge_t *b)

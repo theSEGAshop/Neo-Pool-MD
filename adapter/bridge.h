@@ -54,6 +54,9 @@ typedef struct {
 
 void bridge_init(bridge_t *b, uint8_t (*rd)(void *), void (*set)(void *, uint8_t), void *hw,
                  bool (*relay_send)(void *, const uint8_t *, uint16_t), void *relay_ctx);
+/* how many of this adapter's reads make the console's settling times (link_t settle_reads, edge_reads): a fast
+ * adapter must wait as long as a console does after the strobe moves, or it reads lines still rising */
+void bridge_set_timing(bridge_t *b, uint16_t settle_reads, uint8_t edge_reads);
 void bridge_frame(bridge_t *b);                       /* every 1/60 s */
 void bridge_service(bridge_t *b, uint16_t polls);     /* as often as possible: the console's link */
 void bridge_relay_up(bridge_t *b, bool up);           /* the connection to the relay came up / went down */

@@ -3,7 +3,7 @@
 
 #define BUS      0x0F
 #define STROBE   0x10
-#define SETTLE   12                 /* reads after a strobe edge before the bus is read (released lines rise slowly) */
+#define SETTLE   12                 /* a console's reads after a strobe edge before the bus is read (released lines rise slowly) */
 
 static uint8_t present_bit(bool host) { return host ? 0x01 : 0x02; }
 static uint8_t ready_bit(bool host)   { return host ? 0x04 : 0x08; }
@@ -28,6 +28,7 @@ void link_init(link_t *l, uint8_t (*rd)(void *), void (*set)(void *, uint8_t), v
     uint8_t *b = (uint8_t *)l;
     for (unsigned i = 0; i < sizeof *l; i++) b[i] = 0;
     l->hw_read = rd; l->hw_set = set; l->ctx = ctx;
+    l->settle_reads = SETTLE; l->edge_reads = 1;
     l->state = LK_OFF;
     l->next_seq = 1;
     set_low(l, 0);
@@ -102,7 +103,7 @@ static void frame_in(link_t *l)
 static uint8_t settled_bus(link_t *l)
 {
     uint8_t v = 0;
-    for (uint8_t k = 0; k < SETTLE; k++) v = l->hw_read(l->ctx);
+    for (uint16_t k = 0; k < l->settle_reads; k++) v = l->hw_read(l->ctx);
     for (uint8_t same = 0, k = 0; same < 3 && k < 64; k++) {
         const uint8_t w = l->hw_read(l->ctx);
         if ((w & BUS) == (v & BUS)) same++; else { same = 0; v = w; }
@@ -142,7 +143,9 @@ void link_service(link_t *l, uint16_t polls)
     while (polls--) {
         const uint8_t s = (uint8_t)((l->hw_read(l->ctx) >> 4) & 1);
         if (s == l->peer_seen) continue;
-        if ((uint8_t)((l->hw_read(l->ctx) >> 4) & 1) != s) continue;   /* a glitch, not an edge */
+        bool glitch = false;                           /* a glitch, not an edge */
+        for (uint8_t k = 0; k < l->edge_reads && !glitch; k++) glitch = (uint8_t)((l->hw_read(l->ctx) >> 4) & 1) != s;
+        if (glitch) continue;
         l->peer_seen = s;
         on_move(l);
         if (l->state != LK_RUN) return;
