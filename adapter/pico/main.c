@@ -16,7 +16,8 @@
  *
  * LED: off = no Wi-Fi; slow blink = reaching the message server; a blink every 2 s = ready, not paired
  * (pair in the browser page); a blink a second = paired, waiting for the other adapter; double blink =
- * both adapters there, waiting for the consoles; on = linked. Fast flicker: no settings. */
+ * both adapters there, waiting for the consoles; triple blink = both consoles are HOST (or both JOIN): set one
+ * to the other; on = linked. Fast flicker: no settings. Every stage is also logged on the USB serial port. */
 #include <stdio.h>
 #include <string.h>
 #include <stddef.h>
@@ -28,6 +29,7 @@
 #include "lwip/dns.h"
 #include "lwip/ip_addr.h"
 #include "lwip/apps/mqtt.h"
+#include "lwip/apps/mqtt_priv.h"           /* struct mqtt_client_s: its size, for the heap check below */
 #include "config.h"
 #include "../bridge.h"
 #include "../chan.h"
@@ -68,7 +70,8 @@ static int ring_get(ring_t *q, uint8_t *f)
 /* ---------------- core 1: the console and the channel ---------------- */
 static bridge_t br;
 static chan_t ch;
-static volatile uint8_t led_state;      /* bridge_status, for core 0's LED */
+static volatile uint8_t led_state;      /* bridge_status (4: both consoles the same role), for core 0's LED */
+static volatile uint32_t reads_per_ms;  /* how fast core 1 reads the console's lines (for the serial log) */
 
 static uint8_t hw_read(void *ctx)
 {
@@ -90,9 +93,33 @@ static void hw_set(void *ctx, uint8_t low)
 static bool bridge_out(void *ctx, const uint8_t *f, uint16_t n) { (void)ctx; return chan_from_bridge(&ch, f, n); }
 static bool chan_out(void *ctx, const uint8_t *m, uint16_t n) { (void)ctx; return ring_put(&to_net, m, n); }
 
+/* The game's link code waits 12 reads after the other side's strobe moves before it reads the bus, and takes a
+ * strobe change after 1 more read agrees: about 130 us and 10 us on a Mega Drive, where a read through the
+ * link code takes ~11 us. The Pico reads ~100 times faster, so the same counts were ~1.5 us and ~0.1 us:
+ * lines the console has just let go (pulled up through the level shifter and the cable: microseconds) were
+ * read while still low, every frame failed its check and the link never got past the start (LED stayed on
+ * the double blink). So the Pico waits the same sort of time instead: 60 us, and a strobe change must hold 2 us. */
+static void link_timing(void)
+{
+    uint8_t (*volatile rd)(void *) = hw_read;          /* called the way link.c calls it */
+    uint32_t acc = 0;
+    const uint32_t t0 = time_us_32();
+    for (int i = 0; i < 20000; i++) acc += rd(0);
+    const uint32_t us = time_us_32() - t0 + 1;
+    (void)acc;
+    uint32_t settle = 60u * 20000u / us, edge = 2u * 20000u / us;
+    if (settle < 12) settle = 12;
+    if (settle > 60000) settle = 60000;
+    if (edge < 1) edge = 1;
+    if (edge > 255) edge = 255;
+    bridge_set_timing(&br, (uint16_t)settle, (uint8_t)edge);
+    reads_per_ms = 20000u * 1000u / us;
+}
+
 static void core1_main(void)
 {
     bridge_init(&br, hw_read, hw_set, 0, bridge_out, 0);
+    link_timing();
     chan_init(&ch, &br, chan_out, 0);
     uint64_t next = time_us_64();
     uint8_t f[FMAX];
@@ -113,7 +140,8 @@ static void core1_main(void)
         if (time_us_64() >= next) {                    /* 60 Hz, like the console's frames */
             next += 16667;
             bridge_frame(&br);
-            led_state = bridge_status(&br);
+            const uint8_t st = bridge_status(&br);
+            led_state = st == 2 && br.role != BR_ROLE_NONE && br.role == br.peer_role ? 4 : st;
         }
     }
 }
@@ -129,6 +157,10 @@ static bool config_ok(void)
     for (size_t i = 0; i < offsetof(npl_config_t, sum); i++) s += p[i];
     return s == cfg->sum && cfg->ssid[0] && cfg->broker[0] && strlen(cfg->id) == CH_ID;
 }
+
+/* mqtt_client_new() takes one client (4.5 KB here) from lwIP's heap, which also carries outgoing TCP data and
+   DNS/DHCP work: keep room for at least 3 more of them, or it returns NULL and the LED shows error code 2. */
+_Static_assert(MEM_SIZE >= 4 * sizeof(struct mqtt_client_s), "lwipopts.h MEM_SIZE too small for the MQTT client");
 
 static mqtt_client_t *mq;
 static enum { MQ_IDLE, MQ_RESOLVING, MQ_CONNECTING, MQ_UP } mq_st;
@@ -153,11 +185,13 @@ static void on_room_sub(void *arg, err_t err)
 {
     (void)arg;
     room_sub_pending = false;
+    if (err != ERR_OK) printf("ROOM: subscribe to %s failed (err %d)\n", t_sub, (int)err);
     if (err != ERR_OK || !room[0] || room_live) return;
     const uint16_t ep = (uint16_t)(time_us_32() ^ (time_us_32() >> 16));
     const uint8_t u[3] = { 'U', (uint8_t)(ep >> 8), (uint8_t)ep };
     post(u, 3);                                        /* core 1: in the room, a new epoch */
     room_live = true;
+    printf("ROOM: in %s (listening on %s, sending on %s)\n", room, t_sub, t_pub);
 }
 
 static bool room_ok(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; }
@@ -231,17 +265,41 @@ static void on_connect(mqtt_client_t *client, void *arg, mqtt_connection_status_
     if (room[0] && mqtt_subscribe(client, t_sub, 0, on_room_sub, NULL) == ERR_OK) room_sub_pending = true;   /* back in after a drop */
 }
 
+/* lwip_strerr() is empty unless LWIP_DEBUG is on, so name the codes mqtt_client_connect() can return. */
+static const char *err_name(err_t e)
+{
+    switch (e) {
+    case ERR_MEM:    return "ERR_MEM: out of memory (output ring or TCP PCB)";
+    case ERR_VAL:    return "ERR_VAL: illegal value (id/will length)";
+    case ERR_ISCONN: return "ERR_ISCONN: client still connected";
+    case ERR_RTE:    return "ERR_RTE: no route";
+    case ERR_USE:    return "ERR_USE: port in use";
+    case ERR_ARG:    return "ERR_ARG: illegal argument";
+    default:         return "see lwip/err.h";
+    }
+}
+
 static void connect_now(void)
 {
     if (!mq) mq = mqtt_client_new();
-    if (!mq) { dbg_err = 2; mq_drop(); return; }
+    if (!mq) {
+        printf("MQTT NEW FAIL: mqtt_client_new() returned NULL (lwIP heap %u bytes, client needs %u)\n",
+               (unsigned)MEM_SIZE, (unsigned)sizeof(struct mqtt_client_s));
+        dbg_err = 2; mq_drop(); return;
+    }
     struct mqtt_connect_client_info_t ci;
     memset(&ci, 0, sizeof ci);
     ci.client_id = client_id;
     ci.keep_alive = 30;
     ci.will_topic = t_status; ci.will_msg = "0"; ci.will_qos = 0; ci.will_retain = 1;
     mq_st = MQ_CONNECTING;
-    if (mqtt_client_connect(mq, &broker_ip, cfg->port ? cfg->port : 1883, on_connect, NULL, &ci) != ERR_OK) { dbg_err = 2; mq_drop(); }
+    const u16_t port = cfg->port ? cfg->port : 1883;
+    printf("MQTT CONNECT: %s port %u id %s\n", ipaddr_ntoa(&broker_ip), (unsigned)port, client_id);
+    const err_t e = mqtt_client_connect(mq, &broker_ip, port, on_connect, NULL, &ci);
+    if (e != ERR_OK) {
+        printf("MQTT CONNECT CALL FAIL: err %d (%s)\n", (int)e, err_name(e));
+        dbg_err = 2; mq_drop();
+    }
 }
 
 static void on_dns(const char *name, const ip_addr_t *ip, void *arg)
@@ -281,9 +339,76 @@ static void led_frame(bool wifi)
     else switch (led_state) {
         case 3:  on = true; break;                                     /* linked */
         case 2:  { const uint32_t t = ms % 1000; on = t < 80 || (t >= 200 && t < 280); break; }   /* double */
+        case 4:  { const uint32_t t = ms % 1000; on = t < 80 || (t >= 200 && t < 280) || (t >= 400 && t < 480); break; }   /* triple: both HOST or both JOIN */
         default: on = (ms % 1000) < 80; break;                         /* waiting for the other adapter */
     }
     led(on);
+}
+
+/* The console side, once a second on the USB serial port when something changed (core 1's state, read as it is:
+ * a log, not a decision). Each stage of "both adapters there" -> "linked", and what to check when it stops. */
+static const char *role_name(uint8_t r) { return r == BR_ROLE_HOST ? "HOST" : r == BR_ROLE_JOIN ? "JOIN" : "none"; }
+static void link_log(void)
+{
+    static const char *const lk[] = { "off", "BEACON", "READY", "QUIET", "RUN" };
+    static char last[200];
+    static uint32_t last_ms;
+    const uint32_t ms = to_ms_since_boot(get_absolute_time());
+    if (ms - last_ms < 1000) return;
+    last_ms = ms;
+    const uint8_t ln = hw_read(0);
+    const link_t *L = &br.L;
+    char s[200];
+    snprintf(s, sizeof s, "CONSOLE lines D0-3 %d%d%d%d TR %d: %s%s | OTHER %s%s%s | adapter %s, link %s, frames ok %lu bad %lu, restarts %lu | packets to %lu from %lu",
+             ln & 1, (ln >> 1) & 1, (ln >> 2) & 1, (ln >> 3) & 1, (ln >> 4) & 1,
+             role_name(br.role), br.role == BR_ROLE_NONE ? "" : br.present ? " there" : " gone",
+             br.peer_here ? "adapter here, console " : "adapter not heard",
+             br.peer_here ? role_name(br.peer_role) : "", br.peer_here && br.peer_present ? " there" : "",
+             br.armed ? "armed" : "idle", lk[L->state < 5 ? L->state : 0],
+             (unsigned long)L->frames_ok, (unsigned long)L->frames_bad, (unsigned long)L->resyncs,
+             (unsigned long)br.to_relay, (unsigned long)br.from_relay);
+    if (!strcmp(s, last) && (ms / 1000) % 10) return;  /* the same: every 10 s only */
+    strcpy(last, s);
+    printf("%s\n", s);
+    if (!br.relay_up) return;
+    if (br.role == BR_ROLE_NONE) printf("  HINT: no console seen: OPTIONS > LINK PLAY (or LINK TEST) on this console? It pulls D0 (HOST) or D1 (JOIN) low.\n");
+    else if (br.peer_here && br.peer_role == br.role) printf("  HINT: both consoles are %s: set one to %s (LEFT/RIGHT on the LINK PLAY screen)\n", role_name(br.role), br.role == BR_ROLE_HOST ? "JOIN" : "HOST");
+    else if (br.peer_here && br.peer_role == BR_ROLE_NONE) printf("  HINT: the other adapter sees no console yet (its console not on LINK PLAY, or its wiring)\n");
+    else if (br.armed && L->frames_bad && !L->frames_ok) printf("  HINT: every frame from the console fails its check: wiring / level shifter (D0-D3, TR, TH)\n");
+    else if (br.armed && L->state == LK_READY && L->hold > 120)
+        printf("  HINT: we are READY (pulling %s low) but the console never gets ready: it isn't seeing our lines and stays in BEACON. "
+               "Its LINK TEST should read LINES %s like ours; if it reads %s, the Pico's lows don't reach console pins %s: "
+               "check those wires DB9 -> HV -> LV -> GP%s, and that the shifter's LV pin has 3.3 V\n",
+               L->host ? "D0+D2" : "D1+D3", L->host ? "0001" : "0010", L->host ? "1011" : "0111",
+               L->host ? "1 and 3" : "2 and 4", L->host ? "2 / GP4" : "3 / GP5");
+    else if (br.armed && L->state == LK_BEACON)
+        printf("  HINT: armed, pulling %s low, but the console doesn't answer: its LINK TEST should now show LINES %s. If it still shows %s, "
+               "the Pico's lows don't reach the console: the shifter's LV pin on 3V3 OUT, GND shared, the D lines' wiring\n",
+               L->host ? "D0" : "D1", "0011", br.role == BR_ROLE_HOST ? "0111" : "1011");
+}
+
+/* At power-on, before the console lines are used: each line should be held up by the level shifter's 3.3 V side
+ * (its 10k pull-ups, powered from the Pico's 3V3 OUT). The Pico's own weak pull-down (~50k) is switched on for a
+ * moment: a line with its pull-up still reads 1, a line whose LV side is unpowered or unconnected falls to 0.
+ * Unpowered LV (gates of the shifter's MOSFETs at 0 V) is the classic half-working shifter: the console's lows
+ * still reach the Pico through the MOSFETs' diodes (so the adapter sees the console's role), but the Pico's lows
+ * never reach the console. Nothing is driven: only the weak pull-down, for 200 us per line. */
+static void shifter_check(void)
+{
+    static const char *const nm[6] = { "GP2 (D0, pin 1)", "GP3 (D1, pin 2)", "GP4 (D2, pin 3)", "GP5 (D3, pin 4)", "GP6 (TR, pin 9)", "GP7 (TH, pin 7)" };
+    unsigned bad = 0;
+    for (int i = 0; i < 6; i++) {
+        const uint p = (uint)(PIN_D0 + i);
+        const bool idle = gpio_get(p);
+        gpio_pull_down(p);
+        busy_wait_us(200);
+        const bool held = gpio_get(p);
+        gpio_disable_pulls(p);
+        if (!held) { bad++; printf("SHIFTER CHECK: %s not pulled up (read %d, %d with the Pico's pull-down)%s\n", nm[i], idle, held,
+                                   idle ? "" : " - or the console is pulling it low right now"); }
+    }
+    if (bad) printf("SHIFTER CHECK: %u line(s) without a pull-up: is the shifter's LV pin on the Pico's 3V3 OUT (pin 36), its GND on the Pico's GND?\n", bad);
+    else printf("SHIFTER CHECK: all 6 lines pulled up on the 3.3 V side (this can't test the wires to the console: LINK TEST's LINES does)\n");
 }
 
 int main(void)
@@ -296,10 +421,14 @@ int main(void)
     gpio_set_dir_in_masked(all);
     gpio_put_masked(all, 0);
     for (int p = PIN_D0; p <= PIN_OURS; p++) gpio_disable_pulls(p);
+    shifter_check();
     gpio_init(PIN_LED);                                /* the external LED: an output, off (fine with nothing fitted) */
     gpio_set_dir(PIN_LED, GPIO_OUT);
     gpio_put(PIN_LED, 0);
     multicore_launch_core1(core1_main);                /* the console is looked after from now on */
+    sleep_ms(20);
+    printf("NEO-POOL ADAPTER: core 1 reads the console's lines %lu times/ms; settle %u reads, strobe %u reads\n",
+           (unsigned long)reads_per_ms, (unsigned)br.L.settle_reads, (unsigned)br.L.edge_reads);
 
     /* the Wi-Fi country comes from the settings ("" / unknown: worldwide); read it before init, which needs it */
     const bool have_cfg = config_ok();
@@ -356,6 +485,7 @@ int main(void)
             while (ring_get(&to_net, f) >= 0) {}       /* nowhere to send them */
         }
         led_frame(wifi);
+        if (mq_st == MQ_UP && room_live) link_log();
         sleep_ms(1);
     }
 }

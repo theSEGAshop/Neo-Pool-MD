@@ -75,8 +75,15 @@ pin 6  TL  not connected (leave it unwired at both ends)
 | a blink every 2 seconds | ready, not paired: pair it in the browser page |
 | a blink a second | paired, waiting for the other player's adapter |
 | double blink | both adapters there: waiting for the consoles (LINK PLAY, one HOST, one JOIN) |
+| triple blink | both consoles are HOST (or both JOIN): set one to the other on the LINK PLAY screen |
 | on | linked |
 | fast flicker | no settings: make its file in the browser page |
+
+The USB serial port (115200) logs every stage: Wi-Fi, the message server (`MQTT CONNECT STATUS: 0`), the room
+(`ROOM: in ...`), then once a second while something changes a `CONSOLE ...` line: this console's lines and role,
+the other adapter and its console, whether this adapter is connected to its console (`armed`, link `BEACON` ->
+`READY` -> `QUIET` -> `RUN`), frames checked good/bad and the link packets sent to / received from the other
+adapter, with a `HINT:` when it is stuck.
 
 ## The browser page
 

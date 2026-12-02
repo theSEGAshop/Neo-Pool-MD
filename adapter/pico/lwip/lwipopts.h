@@ -7,7 +7,12 @@
 #define LWIP_SOCKET                 0
 #define MEM_LIBC_MALLOC             0
 #define MEM_ALIGNMENT               4
-#define MEM_SIZE                    4000
+/* lwIP's heap. mqtt_client_new() takes one mqtt_client_t out of it (mem_calloc): 4528 bytes with the MQTT
+ * options below (4096 output ring + 256 receive buffer + 8 request slots), more than the 4000 the pico-examples
+ * use with MQTT's default 256-byte ring. With MEM_SIZE 4000 it always returns NULL ("MQTT NEW FAIL", LED error
+ * code 2). The same heap also holds outgoing TCP data (LWIP_NETIF_TX_SINGLE_PBUF) and the DNS/DHCP work. main.c
+ * has a _Static_assert that keeps this big enough. */
+#define MEM_SIZE                    (24 * 1024)
 #define MEMP_NUM_TCP_SEG            32
 #define MEMP_NUM_ARP_QUEUE          10
 #define PBUF_POOL_SIZE              24
