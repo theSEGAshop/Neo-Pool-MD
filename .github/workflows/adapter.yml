@@ -43,6 +43,7 @@ jobs:
       - name: Build the firmware (Pico 2 W and Pico W)
         run: |
           export PICO_SDK_PATH="$HOME/pico-sdk"
+          grep -rhn "define CYW43_AUTH_" "$PICO_SDK_PATH/lib/cyw43-driver/src" || true   # WPA3 modes in this SDK's driver
           cmake -S adapter/pico -B build -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release
           cmake --build build
           cmake -S adapter/pico -B build-picow -G Ninja -DPICO_BOARD=pico_w -DCMAKE_BUILD_TYPE=Release

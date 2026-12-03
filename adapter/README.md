@@ -1,4 +1,4 @@
-# Neo-Pool link adapter (Raspberry Pi Pico 2 W)
+# Neo-Pool link adapter (Raspberry Pi Pico 2 W or Pico W)
 
 Plays LINK PLAY over the internet: each console gets an adapter in **port 2**, where the link cable would
 go. To the console the adapter *is* the other console (it speaks the game's own link protocol,
@@ -10,9 +10,10 @@ Players find each other with the browser page, `web/neopool_link.html`: no serve
 settings, no IP addresses. The same page makes each player's adapter file once, and can also run the
 game itself ("This browser", `emu/`), so a player without a Mega Drive can join in.
 
-Nothing here has been tried on real hardware yet. What can be tested on a PC is (see below): whole games
-through two simulated adapters over a lossy server, the browser page's lobby against a test server, the
-settings block (read back by the firmware's own C header) and the UF2 builder.
+Two Pico 2 W adapters have linked two real consoles over the internet (December 2026). What can also be
+tested on a PC is (see below): whole games through two simulated adapters over a lossy server, the browser
+page's lobby and secure pairing against a test server (including attacks on it), the message security
+against the firmware's own C, the settings block (read back by the firmware's own C header) and the UF2 builder.
 
 ## What's in here
 
@@ -22,16 +23,19 @@ settings block (read back by the firmware's own C header) and the UF2 builder.
 | `emu/` | the browser version: Genesis Plus GX with a virtual link adapter in port 2 (`emu/README.md`) |
 | `bridge.c/.h` | the adapter's logic: watches the console's lines for its role, connects to it (in the opposite role) only while both consoles are on their link screen and the other adapter is there, passes packets both ways |
 | `chan.c/.h` | numbered, acknowledged packets between the two adapters, so a lost or repeated message on the server doesn't matter |
-| `pico/` | the Pico 2 W firmware: core 1 runs the bridge on the console port without a pause, core 0 Wi-Fi and the message server; `config.h` the settings block in flash |
-| `../.github/workflows/adapter.yml` | builds `npl_adapter.uf2` on GitHub, runs the tests and puts the page online |
-| `pc/` | the old PC program (relay server version): no longer used |
+| `npl_sec.c/.h` | the security: SHA-256 and HMAC, the page's sealed control messages, the adapter's answer, signed room messages (the formats are in the header) |
+| `pico/` | the firmware, for the Pico 2 W and the Pico W: core 1 runs the bridge on the console port without a pause, core 0 Wi-Fi and the message server; `config.h` the settings block in flash |
+| `wiring/` | the wiring diagram |
+| `../.github/workflows/adapter.yml` | builds `npl_adapter.uf2` (Pico 2 W) and `npl_adapter_picow.uf2` (Pico W) on GitHub, runs the tests and puts the page online |
 
 ## Parts (per adapter)
 
-- Raspberry Pi **Pico 2 W** (the Wi-Fi one; a plain Pico 2 won't do)
+- Raspberry Pi **Pico 2 W**, or the original **Pico W** (the Wi-Fi ones; a plain Pico or Pico 2 won't do).
+  Choose which under "Your Pico" in the page: each has its own firmware. The wiring is the same.
 - a **bidirectional level shifter**, BSS138 type, 6 channels (an 8-channel board, or two 4-channel ones)
 - a **DB9 female** plug for the console's port 2 (or the plug end of an old Mega Drive pad cable)
 - a USB lead and a phone charger to power the Pico
+- optional: an LED (a diffused one looks best) and a 220-330 ohm resistor, for a light that fades (below)
 
 ## Wiring
 
@@ -53,6 +57,7 @@ pin 5  +5V ------------------ HV  (the shifter's 5 V side, reference only)
                               LV  ------------------- 3V3(OUT) (pin 36)
 pin 8  GND ------------------ GND ------------------- GND  (pin 3 or 8)
 pin 6  TL  not connected (leave it unwired at both ends)
+                                          optional LED: GP8 (pin 11) -- resistor -- LED -- GND
 ```
 
 - **Six signal lines only:** D0-D3, TR and TH. TL (pin 6) is not used by this adapter; TR is the
@@ -74,19 +79,24 @@ pin 6  TL  not connected (leave it unwired at both ends)
 
 ## LED
 
-| | |
-|---|---|
-| off | no Wi-Fi (yet) |
-| slow blink | reaching the message server |
-| a blink every 2 seconds | ready, not paired: pair it in the browser page |
-| a blink a second | paired, waiting for the other player's adapter |
-| double blink | both adapters there: waiting for the consoles (LINK PLAY, one HOST, one JOIN) |
-| triple blink | both consoles are HOST (or both JOIN): set one to the other on the LINK PLAY screen |
-| on | linked |
-| fast flicker | no settings: make its file in the browser page |
+The Pico's own LED blinks; the optional LED on GP8 shows the same states, but the good ones fade in and
+out, so it's obvious at a glance that everything is running smoothly. (The Pico's own LED is on the Wi-Fi
+chip and can only be on or off; GP8 is a PWM pin.)
+
+| Pico's LED | GP8 LED | |
+|---|---|---|
+| off | off | no Wi-Fi (yet) |
+| slow blink | slow blink | reaching the message server |
+| a blink every 2 seconds | a slow breath (4 s) | ready, not paired: pair it in the browser page |
+| a blink a second | a quicker breath (2 s) | paired, waiting for the other player's adapter |
+| double blink | two soft pulses | both adapters there: waiting for the consoles (LINK PLAY, one HOST, one JOIN) |
+| triple blink | triple blink | both consoles are HOST (or both JOIN): set one to the other on the LINK PLAY screen |
+| on | a steady breath, never fully off | linked |
+| - | three quick fades | the secure pairing has reached this adapter ("secured") |
+| fast flicker | fast flicker | no settings, or settings from before secure pairing: make its file in the browser page |
 
 The USB serial port (115200) logs every stage: Wi-Fi, the message server (`MQTT CONNECT STATUS: 0`), the room
-(`ROOM: in ...`), then once a second while something changes a `CONSOLE ...` line: this console's lines and role,
+(`ROOM: in ..., messages signed`; `ROOM: dropped a message ...` if anything unsigned turns up), then once a second while something changes a `CONSOLE ...` line: this console's lines and role,
 the other adapter and its console, whether this adapter is connected to its console (`armed`, link `BEACON` ->
 `READY` -> `QUIET` -> `RUN`), frames checked good/bad and the link packets sent to / received from the other
 adapter, with a `HINT:` when it is stuck.
@@ -97,25 +107,62 @@ Open `neopool_link.html` (online it's on the project's GitHub Pages; see below) 
 First pick how you play: **Mega Drive** (with a Pico adapter) or **This browser** (the game runs in the
 page; see `emu/README.md`; nothing to set up, so step 1 is only your name).
 
-1. **Your adapter** (once): your name, Wi-Fi name and password, then "Make my adapter file". It saves
-   `npl_adapter_<id>.uf2`. Hold the Pico's BOOTSEL button while you plug it into the PC; it opens as a drive
-   called RP2350. Drag the file onto it, or use "Write it to the Pico" (Chrome and Edge). The Wi-Fi password
-   goes into that file only: the page doesn't keep it or send it anywhere.
+1. **Your adapter** (once): your name, your Pico (Pico 2 W or Pico W), Wi-Fi name and password, then "Make
+   my adapter file". It saves `npl_adapter_<id>.uf2`. Hold the Pico's BOOTSEL button while you plug it into
+   the PC; it opens as a drive called RP2350 (Pico 2 W) or RPI-RP2 (Pico W). Drag the file onto it, or use
+   "Write it to the Pico" (Chrome and Edge). The Wi-Fi password goes into that file only: the page doesn't
+   keep it or send it anywhere. The file also holds the adapter's own secret key (the page keeps a copy).
 2. **Find a player**: everyone with the page open is a ball on the table. Click one to challenge them; they
-   get "ACE wants a game". When they say yes, the page tells both adapters their room and the LEDs move on.
-   Then on both Mega Drives: Options > LINK PLAY, one HOST and one JOIN.
+   get "ACE wants a game". When they say yes, the two pages set up a secure pairing by themselves, each
+   hands its adapter the pairing's key, and the LEDs move on. The page shows **Pairing secure** once your
+   adapter confirms. Then on both Mega Drives: Options > LINK PLAY, one HOST and one JOIN.
 
 The pairing stays until either player presses "End the pairing", so the page can be closed during play.
 The Wi-Fi country (under More settings; it defaults from your browser's language, "Other / worldwide" if unknown) sets which
 channels the adapter may use: a router on channel 12 or 13 needs the right country (UK: United Kingdom). It is stored in the
 adapter file; adapter files made before this option existed simply use worldwide.
 
-The adapter ID (under More settings) ties the page to your adapter; to use another computer, type the same
-ID there. The page needs `npl_adapter.uf2` next to it; opened from a file on your PC, choose the firmware
-under More settings.
+Wi-Fi security (also under More settings): **Automatic** asks for WPA2 or WPA3, whichever the router offers,
+and tries WPA2 only if that fails; WPA2 only and WPA3 only are there for fussy routers. Either way a player
+on WPA2 can play one on WPA3: it only covers the hop from each Pico to its own router.
 
-**Privacy:** names, challenges and game packets pass through a free public server where anyone could read
-them. Use a name you're happy to share. Wi-Fi details never leave your adapter.
+The adapter code (under More settings) is the adapter's ID and its secret key, which tie the page to your
+adapter; to use another computer, copy the whole code into the same box there (keep it to yourself). The
+page needs `npl_adapter.uf2` (or `npl_adapter_picow.uf2`) next to it; opened from a file on your PC, choose
+the firmware under More settings. Open the page over https (GitHub Pages) or from `localhost`: browsers only
+allow the key exchange there.
+
+**Security:** names, challenges and the lobby pass through a free public server where anyone could read
+them, so use a name you're happy to share. Game messages can be seen there too, but nobody else can join a
+pairing, send a move or change one: see "Secure pairing" below. Wi-Fi details never leave your adapter.
+
+## Secure pairing
+
+All automatic; the formats are in `npl_sec.h`.
+
+1. **Keys.** Each browser makes one key pair (ECDH, P-256) of its own and keeps it. Each adapter has its own
+   16-byte secret key, made by the page with the adapter file and kept in the file and the page.
+2. **The exchange.** The challenge carries a *commitment* (a hash of the challenger's public key), the answer
+   carries the other player's public key, then the challenger reveals its key and the other page checks it
+   against the commitment. Both pages then work out the same shared secret, and from it the pairing's room
+   key and a short check code (e.g. `CUE 7 RACK`). The commitment means a server in the middle can't pick
+   keys that make the two players' codes come out the same.
+3. **To the adapter.** Each page sends its own adapter the room and the room key in a control message sealed
+   with that adapter's key (`adapter/<id>/room`). The adapter answers on `adapter/<id>/ack`, signed with its
+   key: the page shows **Pairing secure**.
+4. **In the room.** Every message between the adapters carries a tag made with the room key; anything else
+   is dropped as if the server had lost it. The rewards sender and the browser adapter do the same.
+5. **Someone in the middle.** Anyone on the public server can send messages claiming to be a player, but they
+   can't stop the real ones arriving. So two different keys or rooms for one pairing mean someone is trying
+   to sit in the middle: the page cancels the pairing and says so (and won't accept a challenge that came
+   twice in different forms). Each page also remembers the keys of players it has paired with, and warns if
+   one has changed since the last game (normal after a new computer or browser).
+6. **The extra check.** Under the badge, "Verify with your opponent" shows the check code: read it out to
+   each other. If the codes match, nobody is in the middle, not even the company running the server.
+
+What it doesn't cover: the server can still see who plays whom, and could stop delivering messages
+(the game is then lost on both consoles, as with any dropped connection). A replayed old message can at
+worst reset the current link, not inject a move.
 
 ## How it fits together
 
@@ -135,22 +182,28 @@ console A --port 2-- adapter A ==Wi-Fi== public MQTT server ==Wi-Fi== adapter B 
   - `lobby/<player>`: a player's presence (retained; the page's last will clears it)
   - `inbox/<player>`: challenges and answers between pages
   - `adapter/<id>/status`: `1` while an adapter is connected, `0` when it isn't (retained, last will)
-  - `adapter/<id>/room`: the room the page paired the adapter into (retained; empty for none)
-  - `room/<room>/<id>`: what an adapter sends the other; each listens to `room/<room>/+`
+  - `adapter/<id>/room`: the room the page paired the adapter into and its room key, sealed with the
+    adapter's key (retained; a sealed empty room for none)
+  - `adapter/<id>/ack`: the adapter's signed answer once it's in that room (retained)
+  - `room/<room>/<id>`: what an adapter sends the other, signed; each listens to `room/<room>/+`
 - Adapter messages (`chan.c`): `[1][epoch]` then `S role present`, `R seq ack data` (one link packet) or
   `A ack`. Up to 16 unacknowledged, resent after 0.7 s; the other adapter counts as gone after 9 s of quiet.
-- A browser player's adapter is the page itself: it publishes the same `adapter/<id>/status` and
-  `room/<room>/<id>` topics as a Pico, so the other side can't tell the difference.
+- A browser player's adapter is the page itself: it publishes the same `adapter/<id>/status`,
+  `adapter/<id>/ack` and `room/<room>/<id>` topics as a Pico, with the same security, so the other side
+  can't tell the difference.
 - Servers: EMQX `broker.emqx.io` (the default) or HiveMQ `broker.hivemq.com`, chosen under More settings.
   Both players must use the same one; changing it means making the adapter file again.
 
 ## Building the firmware and putting the page online
 
 GitHub does it (`.github/workflows/adapter.yml`): every push that touches the adapter or the link code
-builds `npl_adapter.uf2` (the run's artifact) and the browser emulator, runs the tests and publishes the
+builds `npl_adapter.uf2` and `npl_adapter_picow.uf2` (the run's artifact) and the browser emulator, runs the tests and publishes the
 page with the firmware, the emulator and the game (`web/neopool.bin`, if it's there) next to it on GitHub Pages (in the repository's Settings > Pages, set Source to "GitHub Actions" once).
 A tag `adapter-v1`, `adapter-v2`... also makes a release. By hand, with the Pico SDK 2.x and an Arm
-compiler: `cmake -S adapter/pico -B build -DPICO_BOARD=pico2_w && cmake --build build`.
+compiler: `cmake -S adapter/pico -B build -DPICO_BOARD=pico2_w && cmake --build build` (or
+`-B build-picow -DPICO_BOARD=pico_w` for the Pico W). After the tests pass on `main`, the workflow also
+commits both firmware files to `adapter/web/` for anyone serving the page from their own copy
+(`python -m http.server` in `adapter/web`, then open `http://localhost:8000/neopool_link.html`).
 
 ## Tests (on a PC)
 
@@ -158,6 +211,10 @@ compiler: `cmake -S adapter/pico -B build -DPICO_BOARD=pico2_w && cmake --build 
   adapters and a server that loses, repeats and reorders messages; a console arriving 20 s late; both set
   to HOST (never linked); the server dropping mid-game (lost on both, not counted). Build line at the top.
 - `tests/emu_test.c`, `tests/emu_wasm_test.mjs`, `tests/web_ui_test.py` - the browser version (`emu/README.md`)
-- `node tests/web_test.mjs` - the page's lobby (two to five players, challenges, pairing, reloads, last
-  wills, a server outage) against a test server; the settings block checked against `pico/config.h`
-  through `tests/config_check.c`; the UF2 builder.
+- `node tests/web_test.mjs` - the page's lobby (two to six players, challenges, secure pairing, reloads,
+  last wills, a server outage) against a test server, with attacks on the pairing (a second key, a second
+  room, a key that doesn't match its commitment, a changed key, a fake adapter answer); the browser adapter
+  (unsealed rooms, unsigned and wrongly signed messages, a replayed control message); the message security
+  checked byte for byte against the firmware's C (`tests/sec_check.c`); the settings block against
+  `pico/config.h` through `tests/config_check.c`; the UF2 builder for both boards.
+- `tests/sec_check.c` - `sec_check selftest`: SHA-256 and HMAC known answers, sealing, signing, tampering.

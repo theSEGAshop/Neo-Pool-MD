@@ -497,6 +497,7 @@ static void shifter_check(void)
 /* Wi-Fi security (the page's More settings). Automatic asks for WPA2 or WPA3, whichever the router offers; if
  * that join fails it tries WPA2 only next time (some routers are fussy about the mixed request), and so on. */
 #ifndef CYW43_AUTH_WPA3_WPA2_AES_PSK
+#warning "this Pico SDK's Wi-Fi driver has no WPA3: the adapter will use WPA2 only"
 #define CYW43_AUTH_WPA3_WPA2_AES_PSK CYW43_AUTH_WPA2_MIXED_PSK   /* an SDK without WPA3: WPA2 */
 #endif
 #ifndef CYW43_AUTH_WPA3_SAE_AES_PSK
