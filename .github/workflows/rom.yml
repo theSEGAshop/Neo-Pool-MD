@@ -89,6 +89,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add adapter/web/neopool.bin
           git commit -m "game: rebuilt adapter/web/neopool.bin (SGDK 2.11, 3 MB) from ${GITHUB_SHA::7}"
+          echo "Other files the build changed (left out of the commit):"; git status --short
+          git checkout -- . && git clean -fdq -- src res inc    # SGDK refreshes src/boot etc.: not ours to commit
           git pull --rebase origin main
           git push origin HEAD:main
           echo "changed=1" >> "$GITHUB_OUTPUT"
