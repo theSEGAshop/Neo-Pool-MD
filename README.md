@@ -634,7 +634,11 @@ Building
 --------
 See build-notes/BUILD.md. In short: `tools/setup_toolchain.sh` once, then `tools/build.sh`.
 The ROM is out/rom.bin. The real builds are made on Windows with SGDK 2.11 (April 2025) by build.bat;
-tools/setup_toolchain.sh sets up a Linux toolchain (SGDK v2.00, GCC 14 m68k-elf) for cloud work. build.bat also pads
+tools/setup_toolchain.sh sets up a Linux toolchain (SGDK v2.00, GCC 14 m68k-elf) for cloud work. GitHub also
+builds it on every change to the game (.github/workflows/rom.yml: Windows, SGDK 2.11, the same build.bat): the
+run's "neopool_rom" download is the 3 MB ROM for a flash cart, and on main adapter/web/neopool.bin is kept
+current for the link page by itself. Put that ROM on the cart so the console and browser players run the
+same build. build.bat also pads
 it to 3 MB (tools/neopool_pad_rom.py, needs Python): the flash cart keeps the game's saves working at that
 size. To pad a ROM by hand: python tools/neopool_pad_rom.py out/rom.bin --in-place (any ROM under 3 MB;
 --size for a smaller target; the header's ROM end and checksum are updated, the save settings untouched).
