@@ -633,7 +633,10 @@ If the game is quit before the break has been played:
 Building
 --------
 See build-notes/BUILD.md. In short: `tools/setup_toolchain.sh` once, then `tools/build.sh`.
-The ROM is out/rom.bin. Builds with SGDK v2.00 and GCC 14 (m68k-elf).
+The ROM is out/rom.bin. Builds with SGDK v2.00 and GCC 14 (m68k-elf). On Windows, build.bat also pads
+it to 3 MB (tools/neopool_pad_rom.py, needs Python): the flash cart keeps the game's saves working at that
+size. To pad a ROM by hand: python tools/neopool_pad_rom.py out/rom.bin --in-place (any ROM under 3 MB;
+--size for a smaller target; the header's ROM end and checksum are updated, the save settings untouched).
 
 Boot splash
 -----------
@@ -697,6 +700,15 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-03 (evening) - ROM padded to 3 MB
+- tools/neopool_pad_rom.py pads a ROM under 3 MB to exactly 3 MB with 0xFF (or to any size up to 3 MB),
+  updating the header's ROM end and checksum and leaving the save settings alone. build.bat now runs it
+  on out/rom.bin after every build, so the ROM (and the copies for the link page) is always 3 MB; the build
+  stops with a message if Python is missing or the ROM has grown past 3 MB.
+- The adapter's GP8 LED fade fixed (a 32-bit overflow made it flicker), worked out every millisecond for a
+  smooth breath; the firmware prints its build at power-on; GitHub Pages: the site root and /adapter/web/
+  open the link page however Pages publishes.
+
 2026-12-03 - secure pairing, fading adapter light, WPA3, Pico W, tidy-up
 - Secure pairing (adapter/npl_sec.h has the formats). The link page and the adapters no longer trust
   anything on the public message server: the two players' pages agree a room key with an ECDH key
