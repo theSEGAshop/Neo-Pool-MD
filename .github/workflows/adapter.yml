@@ -1,7 +1,8 @@
 # Builds the link adapter's firmware (Raspberry Pi Pico 2 W) and the browser emulator (Genesis Plus GX with
 # the link adapter built in, as WebAssembly) on every change to them, runs the adapter's tests, and puts the
 # browser page (adapter/web/neopool_link.html) on GitHub Pages with everything it loads next to it:
-#   npl_adapter.uf2           the firmware, for "Make my adapter file"
+#   npl_adapter.uf2           the firmware for the Pico 2 W, for "Make my adapter file"
+#   npl_adapter_picow.uf2     the same for the original Pico W
 #   npl_emu.js, npl_emu.wasm  the emulator, for "This browser"
 #   neopool.bin               the game, if adapter/web/neopool.bin is in the repository (out/ isn't); without
 #                             it, browser players choose the game file themselves
@@ -13,7 +14,7 @@ on:
   push:
     branches: ['**']        # with only `tags:` listed, branch pushes never trigger the workflow
     paths: ['adapter/**', 'src/link.c', 'src/link.h', 'src/net.c', 'src/net.h', 'tests/web_test.mjs',
-            'tests/emu_wasm_test.mjs', 'tests/adapter_test.c', '.github/workflows/adapter.yml']
+            'tests/emu_wasm_test.mjs', 'tests/adapter_test.c', 'tests/sec_check.c', 'tests/config_check.c', '.github/workflows/adapter.yml']
     tags: ['adapter-v*']
   workflow_dispatch:
 
@@ -39,42 +40,42 @@ jobs:
           git clone --depth 1 --branch 2.1.1 https://github.com/raspberrypi/pico-sdk.git "$HOME/pico-sdk"
           git -C "$HOME/pico-sdk" submodule update --init --depth 1
 
-      - name: Build the firmware
+      - name: Build the firmware (Pico 2 W and Pico W)
         run: |
           export PICO_SDK_PATH="$HOME/pico-sdk"
-          cmake -S adapter/pico -B build -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release
+          grep -rhn "define CYW43_AUTH_" "$PICO_SDK_PATH/lib/cyw43-driver/src" || true   # WPA3 modes in this SDK's driver
+          cmake -S adapter/pico -B build -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DNPL_FW_BUILD="${GITHUB_SHA::7}"
           cmake --build build
+          cmake -S adapter/pico -B build-picow -G Ninja -DPICO_BOARD=pico_w -DCMAKE_BUILD_TYPE=Release -DNPL_FW_BUILD="${GITHUB_SHA::7}"
+          cmake --build build-picow
           cp build/npl_adapter.uf2 npl_adapter.uf2
-          ls -l npl_adapter.uf2
+          cp build-picow/npl_adapter.uf2 npl_adapter_picow.uf2
+          ls -l npl_adapter.uf2 npl_adapter_picow.uf2
 
-      # The page (adapter/web) fetches npl_adapter.uf2 from next to itself, and Pages serves the repository's
-      # copy, so keep that copy current: on main only, only if it changed. The firmware has NO Wi-Fi settings in
-      # it (they are added later, in the browser); the check below fails the job if a settings block ever shows up.
+      # The firmware has NO Wi-Fi settings or adapter key in it (the page adds them, in the browser): fail the job
+      # if a block in either board's settings sector (the last 4 KB of 4 MB / of 2 MB) ever shows up.
       - name: Check the firmware has no settings in it
         run: |
           python3 - <<'PY'
           import struct
-          d = open('npl_adapter.uf2', 'rb').read()
-          bad = [i for i in range(len(d) // 512) if 0x103FF000 <= struct.unpack('<I', d[i*512+12:i*512+16])[0] < 0x10400000]
-          assert not bad, 'a block in the settings sector: ' + str(bad)
-          assert b'NPLA\x02' not in d, 'a settings block is in the firmware'
-          print('no settings in npl_adapter.uf2')
+          for name, fam, top in (('npl_adapter.uf2', 0xE48BFF59, 0x10400000), ('npl_adapter_picow.uf2', 0xE48BFF56, 0x10200000)):
+              d = open(name, 'rb').read()
+              blocks = [struct.unpack('<IIIIIIII', d[i*512:i*512+32]) for i in range(len(d) // 512)]
+              assert any(b[7] == fam for b in blocks), name + ': not built for the right chip'
+              bad = [i for i, b in enumerate(blocks) if top - 4096 <= b[3] < top]
+              assert not bad, name + ': a block in the settings sector: ' + str(bad)
+              assert b'NPLA\x02' not in d and b'NPLA\x03' not in d, name + ': a settings block is in the firmware'
+              assert max(b[3] + b[4] for b in blocks if b[7] == fam) <= top - 4096, name + ': the firmware runs into the settings sector'
+              print('no settings in', name, len(blocks), 'blocks')
           PY
 
-      - name: Keep adapter/web/npl_adapter.uf2 current (main only)
-        if: github.ref == 'refs/heads/main'
+      - name: Test the link's message security (C known answers, sealing, signing)
+        working-directory: tests
         run: |
-          if ! cmp -s npl_adapter.uf2 adapter/web/npl_adapter.uf2; then
-            cp npl_adapter.uf2 adapter/web/npl_adapter.uf2
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add adapter/web/npl_adapter.uf2
-            git commit -m "adapter: rebuilt npl_adapter.uf2 (no settings) [skip ci]"
-            git pull --rebase origin main
-            git push origin HEAD:main
-          fi
+          cc -O2 -Wall -I../adapter -o sec_check sec_check.c ../adapter/npl_sec.c
+          ./sec_check selftest
 
-      - name: Test the browser page (lobby, browser adapter, settings block against config.h, UF2)
+      - name: Test the browser page (secure pairing, browser adapter, settings block against config.h, security against C, UF2)
         run: node tests/web_test.mjs
 
       - name: Test consoles through two adapters (simulated)
@@ -84,16 +85,37 @@ jobs:
              ../src/stats.c ../src/modes.c ../src/rules.c ../src/physics.c ../src/cpu.c ../src/aim.c
           ./adapter_test
 
+      # The page (adapter/web) fetches the firmware from next to itself, and Pages serves the repository's copies,
+      # so keep them current: on main only, after the tests pass, only if they changed.
+      - name: Keep adapter/web/npl_adapter*.uf2 current (main only)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          changed=0
+          for f in npl_adapter.uf2 npl_adapter_picow.uf2; do
+            if ! cmp -s "$f" "adapter/web/$f"; then cp "$f" "adapter/web/$f"; git add "adapter/web/$f"; changed=1; fi
+          done
+          if [ "$changed" = 1 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "adapter: rebuilt npl_adapter.uf2 / npl_adapter_picow.uf2 (no settings) [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: npl_adapter
-          path: npl_adapter.uf2
+          path: |
+            npl_adapter.uf2
+            npl_adapter_picow.uf2
 
       - name: Release (tags adapter-v*)
         if: startsWith(github.ref, 'refs/tags/adapter-v')
         uses: softprops/action-gh-release@v2
         with:
-          files: npl_adapter.uf2
+          files: |
+            npl_adapter.uf2
+            npl_adapter_picow.uf2
 
   emulator:
     runs-on: ubuntu-24.04
@@ -136,7 +158,7 @@ jobs:
             cp adapter/web/neopool_link.html "$dest/index.html"
             cp adapter/web/neopool_link.html "$dest/neopool_link.html"
             cp adapter/web/npl_items.js "$dest/"
-            cp art/npl_adapter/npl_adapter.uf2 art/npl_emu/npl_emu.js art/npl_emu/npl_emu.wasm "$dest/"
+            cp art/npl_adapter/npl_adapter.uf2 art/npl_adapter/npl_adapter_picow.uf2 art/npl_emu/npl_emu.js art/npl_emu/npl_emu.wasm "$dest/"
             if [ -f adapter/web/neopool.bin ]; then cp adapter/web/neopool.bin "$dest/"; fi
           done
           ls -lR site

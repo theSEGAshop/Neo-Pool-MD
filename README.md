@@ -22,9 +22,8 @@ version. Only the frontend (sprites, text, input, VBlank) was rewritten for the 
 
 Controls
 --------
-Game Controls & Guide
 
-1. Main Menu – Choosing a Game
+### 1. Main Menu – Choosing a Game
 
 - Up / Down: Select a row.
 - Left / Right: Change the selected option.
@@ -32,7 +31,7 @@ Game Controls & Guide
 
 The top row selects the game mode (e.g. < 9-BALL >). The rows below it contain that mode's settings.
 
-Game mode settings
+#### Game mode settings
 
 English (rules configuration):
 - Ball in Hand: ON / OFF
@@ -40,21 +39,22 @@ English (rules configuration):
 - Black on Break: RESPOT / RE-RACK
 
 Other game modes may include:
-- Opponent: 2 PLAYERS / CPU EASY / NORMAL / PRO
+- Opponent: 2 PLAYERS / CPU BEGINNER / EASY / NORMAL / PRO
 - Push-Out
 - Three Fouls
 - Points, balls, lives or stroke limits
 - Players
 - CPU Players
 
-B: Save and Statistics
+The two rows under the mode's settings: **STATS** (A: the saves and their statistics) and **OPTIONS**
+(A: Music, Memory, Link Play, Rewards).
 
 
-2. Save Profiles
+### 2. Save Profiles
 
 If saves exist, pressing A takes you to WHO IS PLAYING?
 
-Who is playing?
+#### Who is playing?
 Use Left / Right to choose who occupies each seat:
 - Person: Select a person's save or GUEST.
 - CPU: Select a CPU save or the standard CPU.
@@ -62,49 +62,50 @@ Use Left / Right to choose who occupies each seat:
 - A: Play
 - B: Back
 
-Save slots
+#### Save slots
 - Left / Right: Select a save slot (1–10).
 - Up / Down: Switch statistics pages:
   - Overall
   - Fouls + vs CPU
   - Games 1/2
-  - Games 2/2
+  - Games 2/2 (its last row is LINK games)
+  - Rankings (the saves by win percentage)
 - A on an empty slot: Create a save.
 - A on an existing save: Enter its passcode to open the save menu.
 - B: Back.
 
-Creating a save
+#### Creating a save
 1. Choose whether the save is for a PERSON or CPU.
 2. If CPU, select its level.
 3. Enter the name.
 4. Enter the passcode twice.
 
-Editing an existing save
+#### Editing an existing save
 After entering its passcode, you can choose:
 - RENAME
 - CHANGE PASSCODE
 - CPU LEVEL
 - ERASE THIS SAVE (requires ARE YOU SURE?)
 
-Passcode entry
+#### Passcode entry
 - Up / Down / Left / Right / A / B / C: Enter the code (4–6 button presses).
 - Start: Confirm.
 - Start with nothing typed: Back.
 
-Name entry
-- D-pad: Move around the letter grid.
-- A: Type the selected character.
-- <: Delete a character.
-- END: Finish entering the name.
-- B: Delete.
+#### Name entry
+A QWERTY keyboard: the number row, the three letter rows staggered as on a real keyboard, and SPACE,
+DEL and END along the bottom.
+- D-pad: Move around the keyboard.
+- A: Type the key (DEL deletes a character, END finishes).
+- B: Delete a character.
 - Start: Finish.
 
 Names are saved immediately when finished.
 
 
-3. Options
+### 3. Options
 
-OPTIONS > MUSIC
+#### OPTIONS > MUSIC
 - Volume: Adjust music volume.
 - Sound Effects: HIGH / LOW / OFF
 - Play Mode: SEQUENTIAL / RANDOM
@@ -117,19 +118,19 @@ Within the Library:
 
 Changes are saved when you leave the screen.
 
-OPTIONS > MEMORY
+#### OPTIONS > MEMORY
 - DELETE A SAVE: Delete any save except the master save.
 - WIPE ALL SAVES: Delete all saves.
 
 Both options require confirmation (ARE YOU SURE?) followed by the master's passcode.
 
 
-4. Controller (Pad) Setup
+### 4. Controller (Pad) Setup
 
-Menu controls
+#### Menu controls
 Menus are controlled using Pad 1.
 
-In-game pad assignment
+#### In-game pad assignment
 Pads are detected at the beginning of the game.
 
 - 1 pad: Everyone uses Pad 1.
@@ -139,7 +140,7 @@ Pads are detected at the beginning of the game.
 
 Team Player / EA 4-Way Play: Each person uses their own pad (Player N uses Pad N).
 
-Pausing
+#### Pausing
 Any player's pad can pause the game, including during CPU turns or another player's shot.
 - Hold Start: Pause at any time.
 - Tap Start: Pause when Start has no other function (the shooter's tap selects the next ball).
@@ -148,18 +149,18 @@ The pad that pauses the game controls the pause menu. If no pad is identified, P
 Pad 1 also controls the end-of-game screen.
 
 
-5. Playing a Shot
+### 5. Playing a Shot
 
-Placing the cue ball
+#### Placing the cue ball
 - D-pad: Move the cue ball.
 - Hold B + D-pad: Move in finer steps.
 
-Aiming
+#### Aiming
 - Left / Right: Adjust aim.
 - Tap: Move one step (1.41°).
 - Hold: Repeat the adjustment.
 
-Shot power
+#### Shot power
 - Up / Down: Adjust power in 64 steps.
 - Tap: One step.
 - Hold: Speed up the adjustment.
@@ -170,13 +171,13 @@ Power adjustment speeds up as you hold:
 
 Every shot starts at 25% power (16/64).
 
-Spin / English
+#### Spin / English
 - B + D-pad: Adjust spin / English.
 - The strike point is shown on the cue ball icon.
 
 Every shot starts with a centre strike (stun/stop on a straight shot, with no follow-through).
 
-Cue elevation and curl
+#### Cue elevation and curl
 - C + Up / Down: Raise or lower the cue.
 
 There are 4 cue elevation levels, shown as ^1–^4 beside the spin ball. Each visit starts at the default level.
@@ -192,12 +193,12 @@ When side spin is applied:
 The aiming guide bends to show the expected path.
 
 
-6. Selecting the Next Ball & Fine Aim
+### 6. Selecting the Next Ball & Fine Aim
 
-Selecting the next ball
+#### Selecting the next ball
 - Start (short tap): Select the next ball you may legally hit (nearest first).
 
-Fine aim (cueing mode)
+#### Fine aim (cueing mode)
 - A: Enter FINE AIM.
 - A again: Shoot.
 - B (short tap, on its own): Return to normal aiming.
@@ -207,9 +208,9 @@ Holding B for spin does not exit fine aim.
 While B or C is held, the help line shows what those controls do.
 
 
-7. Calling Shots & Push-Out
+### 7. Calling Shots & Push-Out
 
-Call shots (10-ball and 14.1)
+#### Call shots (10-ball and 14.1)
 The game automatically calls the obvious pocket for the ball you are shooting at.
 - The pocket blinks in the ball's colour.
 - The HUD displays: CALL n > TM
@@ -217,7 +218,7 @@ The game automatically calls the obvious pocket for the ball you are shooting at
 
 Selecting a different ball returns to its obvious pocket.
 
-Push-Out
+#### Push-Out
 Available in 9-ball, 10-ball and 7-ball on the shot immediately after the break.
 - B + A: Push-out (used as the second A press).
 
@@ -226,7 +227,7 @@ After a push-out, or after an uncalled ball in 10-ball:
 - C: Pass the turn back.
 
 
-8. Cut-Throat Group Selection
+### 8. Cut-Throat Group Selection
 
 After the first legal pot:
 1. The player who potted chooses a group.
@@ -238,9 +239,9 @@ The counts show how many balls remain in each group.
 - The third player receives the final group.
 
 
-9. Pause Menu
+### 9. Pause Menu
 
-How to pause
+#### How to pause
 - Hold Start for half a second at any time.
 - Or tap Start while the balls are rolling, the CPU is playing, or the cue ball is in hand.
 
@@ -251,14 +252,14 @@ The game freezes and displays:
 
 MUSIC is only available in the pause menu when Pad 1 pauses the game.
 
-Pause menu controls
+#### Pause menu controls
 - Up / Down: Select an option.
 - A: Confirm.
 - Start or B: Resume.
 
 The balls are hidden while the pause menu is open.
 
-Pause menu > MUSIC
+#### Pause menu > MUSIC
 This opens the title screen's Music options in a larger panel:
 - Volume
 - Sound Effects
@@ -275,7 +276,7 @@ In the Library:
 
 Music settings are saved when you leave the screen.
 
-Quit to Menu
+#### Quit to Menu
 Quitting requires a second confirmation:
 - NO, KEEP PLAYING
 - YES, QUIT
@@ -285,12 +286,12 @@ The game returns to the title screen.
 Quitting counts as an abandoned game for the profiles at the table. See Save and Statistics.
 
 
-10. Link Play (Two Consoles)
+### 10. Link Play (Two Consoles)
 
-OPTIONS > LINK PLAY
+#### OPTIONS > LINK PLAY
 Link play allows two consoles to play together using a Zero Tolerance link cable plugged into Port 2 on both consoles.
 
-Setting up the connection
+#### Setting up the connection
 - Left / Right: Select THIS CONSOLE HOST or JOIN.
 - One console must HOST and the other JOIN.
 - The host chooses the game mode and the rules configured on its own menu.
@@ -301,20 +302,20 @@ Seat counts:
 - Cut-throat: 3 seats per console.
 - Killer and 3-ball: 2–4 seats per console.
 
-Selecting players
+#### Selecting players
 Each console chooses players for its own seats using Left / Right.
 You can choose:
 - A save (person or CPU).
 - A guest.
-- A CPU (Easy / Normal / Pro).
+- A CPU (Beginner / Easy / Normal / Pro).
 
-Ready up
+#### Ready up
 - Start: Ready.
 - Start or B again: Not ready.
 
 Once both consoles are ready, the game starts on both.
 
-During link play
+#### During link play
 - Both consoles must run the same build (not different builds).
 - Each console controls only its own players, pads and CPUs.
 - Players from the other console are marked with * on the HUD.
@@ -323,16 +324,16 @@ During link play
 - At the end of a frame, the host starts the next frame with A.
 - C: Return to the menu from either console.
 
-Link play statistics
+#### Link play statistics
 - Each console records statistics for its own saves only.
 - Quitting from the pause menu counts as an abandoned game for that console's saves.
 - On the other console, the game is not counted.
 - If the link is lost for 5 seconds, the game is not counted.
 
 
-11. Link Test (Debug Mode Only)
+### 11. Link Test (Debug Mode Only)
 
-OPTIONS > LINK TEST
+#### OPTIONS > LINK TEST
 Requires two consoles connected using a Zero Tolerance link cable in Port 2 on both consoles.
 - Left / Right: Select THIS CONSOLE HOST or JOIN (one of each).
 
@@ -349,7 +350,7 @@ The screen displays:
 
 Port 2 stays disabled until the next game start re-detects the pads.
 
-Safety
+#### Safety
 - Plug the cable in with both consoles switched off.
 - The link only ever pulls lines LOW (it never drives a line HIGH).
 - It will not run while something in Port 2 responds to the TH select line.
@@ -362,29 +363,29 @@ The link starts automatically once Port 2 is clear.
 Port 2 is checked on opening, then every second while not connected.
 
 
-12. Demo Mode
+### 12. Demo Mode
 
 After 5 minutes of inactivity on the title menu or options screens, the CPU starts playing a demo game.
 
 Demo mode does not activate during passcode entry, name entry or an ARE YOU SURE? prompt.
 
-Demo game setup
+#### Demo game setup
 - Random game mode (never Practice).
 - The same mode will never be selected twice in a row.
 - 2–4 CPUs with random levels.
 - Rules use the last settings selected for that mode.
 
-Player selection
+#### Player selection
 - CPU saves take seats first, using their saved CPU levels.
 - Remaining seats are filled with generated CPUs.
 
-Demo results
+#### Demo results
 - Results are shown for 5 seconds.
 - Then another random game starts.
 
 Any button on any pad returns to the title screen.
 
-Statistics and saves
+#### Statistics and saves
 - Completed demo games count towards CPU save statistics and are saved.
 - An interrupted demo game is discarded.
 - Interrupted demos are not counted as abandoned games.
@@ -393,11 +394,11 @@ Statistics and saves
 If a demo game runs for more than 25 minutes, it is dropped and the next demo starts.
 
 
-13. Fine Aim – Detailed Controls
+### 13. Fine Aim – Detailed Controls
 
 Fine aim lets you make extremely precise adjustments to your aim.
 
-Controls
+#### Controls
 - Left / Right: Nudge the aim by 1/16384 of a turn (approximately 0.022°).
 - Hold Left / Right: Repeat and speed up the adjustment.
   - Repeats every 4 frames.
@@ -413,25 +414,20 @@ Controls
 
 Each visit starts in normal aiming.
 
-Extended aiming guide
+#### Extended aiming guide
 Fine aim displays:
 - A longer object-ball line.
 - The cue ball's tangent (stun) line.
 
-HUD readouts
+#### HUD readouts
 These appear on the second HUD row while aiming.
 
-AIM 123.45
-Aim direction in degrees. 0° points towards the rack, clockwise on screen.
-
-CUT 22.41R
-Cut angle on the first ball the cue ball would hit, and which side (L/R) the object ball moves off the aim line.
-
-OVL 62%
-Ball overlap at contact: 100% = full ball, 50% = half ball (30° cut).
+- `AIM 123.45`: aim direction in degrees. 0° points towards the rack, clockwise on screen.
+- `CUT 22.41R`: cut angle on the first ball the cue ball would hit, and which side (L/R) the object ball moves off the aim line.
+- `OVL 62%`: ball overlap at contact: 100% = full ball, 50% = half ball (30° cut).
 
 
-14. Frame End
+### 14. Frame End
 
 At the end of a frame:
 - A: Start the next frame (the break rotates).
@@ -453,12 +449,16 @@ Simplifications: the obvious pocket is called unless you call another (WPA lets 
 uncalled); the baulk line is the head string; the CPU always plays on after a push-out; the table
 balls are unnumbered (the HUD shows the ball on as an icon and number). Not done: bank pool, golf,
 last pocket, Chicago, snooker.
-Every mode can be played against the CPU (easy / normal = the original CPU / pro, with kick shots
-when nothing is in sight), and the 3-4 player modes are hot-seat with any seats given to the CPU.
+Every mode can be played against the CPU at four levels: BEGINNER, EASY (the original CPU), NORMAL (with
+kick shots when nothing is in sight) and PRO (NORMAL's aim plus curl, position spin, banks and push-outs;
+one test of each shot, never more). The 3-4 player modes are hot-seat with any seats given to the CPU.
 
-Save System & Statistics
-1. Save System
-Hardware & storage
+Save system and statistics
+--------------------------
+
+### 1. Save System
+
+#### Hardware & storage
 
 The game uses battery-backed SRAM to store save data. This memory is declared in the ROM header at 0x200001–0x20FFFF (odd bytes).
 
@@ -467,7 +467,8 @@ The save system (src/stats.c, approximately 2 KB, Version 3) includes:
 - A version number.
 - A sequence number.
 - A Fletcher-16 checksum.
-Reliable saving
+
+#### Reliable saving
 Save data is written alternately to two memory banks, with a read-back check after each write. This helps protect against data loss if the console loses power during a save.
 - Bank 1: SRAM offset 0
 - Bank 2: SRAM offset 0x1000
@@ -475,24 +476,30 @@ Save data is written alternately to two memory banks, with a read-back check aft
 If a write is interrupted, the previous valid copy remains available.
 
 Save files from versions earlier than Version 3 are not supported. The game starts with fresh save data when those older saves are encountered.
-What is stored?
+
+#### What is stored?
 The save system stores:
 - The last selected game mode.
 - Music settings.
 - The settings for every game mode.
 - All 10 player and CPU save slots.
 
-2. Player & CPU Profiles
+### 2. Player & CPU Profiles
+
 Each save slot represents either a PERSON or a CPU.
-Person saves
+
+#### Person saves
 A person save stores that player's statistics and profile information.
-CPU saves
+
+#### CPU saves
 A CPU save has its own difficulty level:
+- BEGINNER
 - EASY
 - NORMAL
 - PRO
 A CPU save can be assigned to any CPU seat in a game. It will play at its saved difficulty and track its own statistics.
-Passcodes
+
+#### Passcodes
 Every save has a passcode consisting of 4–6 button presses, using:
 
 U · D · L · R · A · B · C
@@ -506,11 +513,13 @@ A passcode is required to:
 - Erase the save.
 Anyone can play using any save, including CPU saves, and anyone can view the statistics stored in a save.
 
-3. The Master Save
+### 3. The Master Save
+
 The first save created becomes the MASTER save.
 
 The master save controls access to certain memory-management functions.
-OPTIONS > MEMORY
+
+#### OPTIONS > MEMORY
 DELETE A SAVE
 - Deletes any save except the master.
 - Requires the master's passcode.
@@ -518,54 +527,65 @@ WIPE ALL SAVES
 - Deletes every save and all associated statistics.
 - Requires the master's passcode.
 - Music settings and game rules are retained.
-Removing the master
+
+#### Removing the master
 The master save can only be removed by using WIPE ALL SAVES.
 
 After a wipe, the next save created automatically becomes the new master.
 
 If the master's passcode is forgotten, the only way to recover is to clear the cartridge's save memory, for example through the flash cart menu.
 
-4. When Save Data Is Written
+### 4. When Save Data Is Written
+
 Profile data is written:
 - After every shot played by a profile.
 - At the end of a game.
 - When leaving a game.
 
-5. Statistics Tracked Per Profile
+### 5. Statistics Tracked Per Profile
+
 Each profile tracks a range of performance statistics.
-Overall game record
+
+#### Overall game record
 - Games played.
 - Games won.
 - Games lost.
 - Win rate.
 - Current winning streak.
 - Best winning streak.
-Game mode records
-Statistics are tracked for each game mode, including a mode-specific best record:
-Game mode	Best record
-Rotation	Highest score
-14.1	Highest score
-One Pocket	Highest score
-3-ball	Fewest strokes
-Practice	Fewest shots
-Other modes	Best run
 
-Shooting & potting
+#### Game mode records
+Statistics are tracked for each game mode, including a mode-specific best record:
+
+| Game mode | Best record |
+|---|---|
+| Rotation | Highest score |
+| 14.1 | Highest score |
+| One Pocket | Highest score |
+| 3-ball | Fewest strokes |
+| Practice | Fewest shots |
+| Other modes | Best run |
+
+
+#### Shooting & potting
 - Shots taken.
 - Balls potted.
 - Potting percentage (shots that resulted in potting one of your own balls).
 - Best run.
 - Longest pot (inches).
-Break statistics
+
+#### Break statistics
 - Breaks.
 - Balls potted on the break.
 - Break-and-runs.
 - Games won on the break.
-Safety & opponent statistics
+
+#### Safety & opponent statistics
 - Safeties played.
 - Misses.
 - How often the opponent subsequently failed.
-Fouls
+
+#### Fouls
 Fouls are recorded by type:
 - Scratch / In-off.
 - No hit.
@@ -573,33 +593,40 @@ Fouls are recorded by type:
 - Bad break.
 - No cushion.
 - Three fouls.
-Other statistics
+
+#### Other statistics
 - Time spent at the table.
 - Record against the CPU at each difficulty level.
 - Push-outs.
 - Games played against people.
 - Abandoned games.
 
-6. Abandoned Games
+### 6. Abandoned Games
+
 Abandoned games are tracked separately from normal game results.
 
 A game only counts as abandoned if the player quits from the pause menu after the break has been played.
-What counts?
-Statistic	Abandoned game
-Games played	Not counted
-Wins	Not counted
-Losses	Not counted
-Winning streak	Not broken or extended
-CPU record	Not counted
-Shots taken	Counted
-Time played	Counted
-Abandoned games	Counted
 
-Quitting before the break
+#### What counts?
+
+| Statistic | Abandoned game |
+|---|---|
+| Games played | Not counted |
+| Wins | Not counted |
+| Losses | Not counted |
+| Winning streak | Not broken or extended |
+| CPU record | Not counted |
+| Shots taken | Counted |
+| Time played | Counted |
+| Abandoned games | Counted |
+
+
+#### Quitting before the break
 If the game is quit before the break has been played:
 - No game statistics are recorded.
 - Only the time played is counted.
-Guests & unprofiled CPUs
+
+#### Guests & unprofiled CPUs
 - Guest players are not recorded.
 - CPU seats without a saved CPU profile are not recorded.
 
@@ -670,6 +697,29 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-03 - secure pairing, fading adapter light, WPA3, Pico W, tidy-up
+- Secure pairing (adapter/npl_sec.h has the formats). The link page and the adapters no longer trust
+  anything on the public message server: the two players' pages agree a room key with an ECDH key
+  exchange (with a commitment, so a server in the middle can't fake the check code), each page hands the
+  key to its own adapter sealed with that adapter's own key, and every message between the adapters is
+  signed with it. The page shows "Pairing secure" once its adapter confirms, cancels a pairing when two
+  different keys turn up for it, warns when a player's key has changed since the last game, and offers an
+  optional "Verify with your opponent" code. The browser adapter and the rewards sender do the same.
+  Every adapter needs its file made again (settings version 3 holds its key; older ones flicker fast).
+- The adapter's optional LED on GP8 now fades: good states breathe, problems keep hard blinks, and three
+  quick fades when secure pairing reaches the adapter. The Pico's own LED is unchanged (on/off only).
+- Wi-Fi security under More settings: Automatic (WPA2 or WPA3, falling back to WPA2 only), WPA2 only,
+  WPA3 only.
+- The original Pico W works too: a second firmware (npl_adapter_picow.uf2, built by the workflow) and
+  a "Your Pico" choice in the page.
+- Removed the old PC program (adapter/pc), the duplicate adapter/web/index.html (the site is built from
+  neopool_link.html) and the stale adapter/adapter.yml (the workflow is .github/workflows/adapter.yml).
+- This README: proper headings and tables in the controls and saves sections, the four CPU levels, the
+  STATS/OPTIONS menu rows and the QWERTY name entry.
+- Tests: tests/sec_check.c (SHA-256/HMAC known answers, sealing, signing), the page's security checked
+  against the C byte for byte, attacks on the pairing (a second key, a second room, a key that doesn't
+  match its commitment), the firmware's settings for both boards; tests/web_ui_test.py checks the badge.
+
 2026-11-27 - rolling stripes, curl, new aiming controls, music in the pause menu
 - Tested on two real consoles (link cable) with the 2026-11-26 build: watching the other console's aim,
   the tall menu panel's bottom edge and the all-CPU auto-rack all work. Some menus have alignment

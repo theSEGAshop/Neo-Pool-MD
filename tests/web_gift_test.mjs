@@ -55,7 +55,12 @@ function part2() {
   const sent = [];
   const g = new NPL.Gift({ WebSocket: null, url: "", aid: "abcd1234", catalog: ITEMS, extra: [], now: () => now, onchange() {} });
   g.connected = true;
-  g.m = { publish(topic, payload) { if (/\/room\//.test(topic) && !/adapter/.test(topic)) sent.push(Uint8Array.from(payload)); } };
+  g.m = { publish(topic, payload) {
+    if (!/\/room\//.test(topic) || /adapter/.test(topic)) return;
+    const m = NPL.Sec.roomOpen(g.rk, g.id, Uint8Array.from(payload));      // every room message is signed with the gift's room key
+    if (m) sent.push(m); else unsigned++;
+  } };
+  let unsigned = 0;
   g.status();
   let buf2 = "", done = null, steps = 0;
   const step = () => {
@@ -91,6 +96,7 @@ function part2() {
     // 120 played (1-5), 30 won (6, 7), streak 6 (9), 12 link games (16)
     check(!!done, "the transfer finished over a lossy server (" + ((now - 1000) / 1000).toFixed(1) + " s simulated)");
     for (const id of [1, 2, 3, 4, 5, 6, 7, 9, 16]) check((lo >>> id) & 1, "over the channel: " + id);
+    check(unsigned === 0, "every message the page sent into the room was signed");
     console.log(done);
     console.log(`${checks} checks, ${fails} failed`);
     process.exit(fails ? 1 : 0);
