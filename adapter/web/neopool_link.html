@@ -315,6 +315,7 @@ var NPL = (function () {
   }
   function same(a, b) { if (!a || !b || a.length !== b.length) return false; var d = 0; for (var i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; }
   var lastCtr = 0;
+  var giftRooms = {};              /* rooms this page made for sending rewards: not pairings (the lobby ignores them) */
   function nextCtr() { lastCtr = Math.max(Math.floor(Date.now() / 1000), lastCtr + 1); return lastCtr; }   /* the page's clock, never twice */
   var Sec = {
     ROOM_TAG: 12,
@@ -603,7 +604,7 @@ var NPL = (function () {
   };
   Lobby.prototype.announce = function () {
     if (!this.m || !this.connected) return;
-    this.m.publish(this.t("lobby/" + this.uid), JSON.stringify({ v: 2, n: this.name, a: this.aid || "", b: this.room ? 1 : 0, k: this.kind, t: this.now() }), true);
+    this.m.publish(this.t("lobby/" + this.uid), JSON.stringify({ v: 2, n: this.name, a: this.aid || "", b: this.room || this.rewards ? 1 : 0, k: this.kind, t: this.now() }), true);
   };
   Lobby.prototype.prune = function () {
     var cut = this.now() - (this.o.staleMs || 95000), changed = false, self = this;
@@ -690,6 +691,12 @@ var NPL = (function () {
       else if (this.peer && who === this.peer.aid && what === "status") this.peerAdapter = text === "1" ? "online" : text === "0" ? "offline" : "unknown";
       else if (who === this.aid && what === "room") {       /* our own control message, read back (after a reload) */
         var ctl = this.akey && p.length ? Sec.ctlOpen(this.akey, this.aid, p) : null;
+        if (ctl && ctl.room && giftRooms[ctl.room]) {        /* our own rewards window has the adapter: not a pairing */
+          this.ctr = Math.max(this.ctr, ctl.ctr); lastCtr = Math.max(lastCtr, ctl.ctr);
+          this.rewards = true; this.room = ""; this.rk = null;
+          this.announce(); this.onchange(); return;
+        }
+        if (ctl) this.rewards = false;
         if (ctl && ctl.ctr >= this.ctr) {
           this.ctr = ctl.ctr; lastCtr = Math.max(lastCtr, ctl.ctr);
           if (ctl.room && ctl.room !== this.room) this.pairedAt = this.now();
@@ -705,7 +712,7 @@ var NPL = (function () {
   };
   Lobby.prototype.invite = function (uid) {
     var p = this.players.get(uid);
-    if (!p || this.room || this.joining || !this.aid || !this.ident) return false;
+    if (!p || this.room || this.joining || this.rewards || !this.aid || !this.ident) return false;
     if (this.inviteOut) this.send(this.inviteOut.to, { k: "cancel" });
     this.inviteOut = { to: uid, name: p.name, room: newRoom() };
     this.send(uid, { k: "invite", r: this.inviteOut.room, c: Keys.commit(this.ident.pub) });
@@ -718,7 +725,7 @@ var NPL = (function () {
   };
   Lobby.prototype.accept = function (uid) {
     var inv = this.invitesIn.get(uid);
-    if (!inv || !this.aid || !this.ident) return false;
+    if (!inv || !this.aid || !this.ident || this.rewards) return false;
     if (inv.bad) { this.invitesIn.delete(uid); this.onevent("tampered", { uid: uid, name: inv.name }); this.onchange(); return false; }
     this.invitesIn.clear();
     if (this.inviteOut) { this.send(this.inviteOut.to, { k: "cancel" }); this.inviteOut = null; }
@@ -917,7 +924,12 @@ var NPL = (function () {
     this.connected = false; this.peer = null; this.peerEpoch = -1; this.heard = 0; this.linked = false;
     this.txBase = 0; this.txNext = 0; this.tx = {}; this.txProgress = 0; this.pending = [];
     this.rxNext = 0; this.ooo = {}; this.ackDue = false; this.ackSince = 0; this.lastS = 0;
+    giftRooms[this.room] = true;
+    /* the window closes itself after idleMs (3 minutes) with nothing sent or read: the console's "I'm here"
+       messages don't count, only the conversation moving on (saves read, items sent) */
+    this.idleMs = o.idleMs || 180000; this.onidle = o.onidle || function () {};
   }
+  Gift.prototype.left = function () { return Math.max(0, this.idleMs - (this.clock() - this.active)); };   /* ms until it closes */
   Gift.prototype.t = function (k) { return PREFIX + k; };
   Gift.prototype.clock = function () { return this.o.now ? this.o.now() : Date.now(); };
   Gift.prototype.start = function () {
@@ -937,13 +949,14 @@ var NPL = (function () {
       }
     };
     m.connect(this.o.url, { clientId: "npg-" + this.id, keepalive: 30 });
+    this.active = this.clock();
     this.timer = setInterval(function () { self.tick(self.clock()); }, 50);
   };
   Gift.prototype.ctl = function (room) {
     if (this.o.akey) this.m.publish(this.t("adapter/" + this.o.aid + "/room"), Sec.ctlSeal(this.o.akey, this.o.aid, nextCtr(), randBytes(8), room, this.rk), true);
   };
   Gift.prototype.stop = function () {
-    clearInterval(this.timer);
+    clearInterval(this.timer); this.active = 0;
     if (this.m) { if (this.connected) this.ctl(""); this.m.close(true); }
     this.connected = false;
   };
@@ -986,7 +999,7 @@ var NPL = (function () {
   };
   Gift.prototype.acked = function (a) {
     var ahead = (a - this.txBase) & 0xFFFF, out = (this.txNext - this.txBase) & 0xFFFF;
-    if (ahead && ahead <= out) { while (this.txBase !== a) { delete this.tx[this.txBase]; this.txBase = (this.txBase + 1) & 0xFFFF; } this.txProgress = this.clock(); this.pump(); }
+    if (ahead && ahead <= out) { while (this.txBase !== a) { delete this.tx[this.txBase]; this.txBase = (this.txBase + 1) & 0xFFFF; } this.txProgress = this.active = this.clock(); this.pump(); }
   };
   Gift.prototype.received = function (seq, p) {
     var d = (seq - this.rxNext) & 0xFFFF, self = this;
@@ -999,11 +1012,12 @@ var NPL = (function () {
   };
   Gift.prototype.deliver = function (p) {
     var self = this;
-    this.linked = true;
+    this.linked = true; this.active = this.clock();
     this.proto.got(new Uint8Array(p)).forEach(function (pk) { self.queue(pk); });
     this.onchange();
   };
   Gift.prototype.tick = function (now) {
+    if (this.active && now - this.active >= this.idleMs) { var f = this.onidle; this.stop(); f(); return; }
     if (!this.connected) return;
     if (now - this.lastS >= 2000) this.status();
     if (this.peer && now - this.heard > 9000) { this.peer = null; this.linked = false; this.reset(); this.onchange(); }
@@ -1216,6 +1230,10 @@ if (typeof module !== "undefined") module.exports = NPL;
         p.appendChild(v);
       }
       var a = el("div", "actions"); a.appendChild(btn("End the pairing", "red", function () { lobby.end(); store.set(peerKey(), "null"); savedPeer = null; })); p.appendChild(a);
+    } else if (lobby.rewards) {
+      p = el("div", "panel");
+      p.appendChild(el("h3", "", "Sending rewards"));
+      p.appendChild(el("p", "", "Your adapter is busy with the rewards window (step 3). Challenges are paused until it closes, which it does by itself after 3 minutes with nothing sent."));
     } else if (lobby.joining) {
       p = el("div", "panel");
       p.appendChild(el("h3", "", "Pairing securely with " + lobby.joining.peer.name + "..."));
@@ -1253,7 +1271,7 @@ if (typeof module !== "undefined") module.exports = NPL;
     list.forEach(function (e, k) {
       var id = e[0], pl = e[1];
       var b = el("button", "ball"); b.type = "button";
-      var can = !lobby.room && !lobby.inviteOut && !lobby.joining && !pl.busy && pl.aid && lobby.aid && pl.secure;
+      var can = !lobby.room && !lobby.inviteOut && !lobby.joining && !lobby.rewards && !pl.busy && pl.aid && lobby.aid && pl.secure;
       b.setAttribute("aria-disabled", can ? "false" : "true");
       var s = el("span", "sphere"); s.style.background = colourOf(id);
       s.appendChild(el("span", "disc", String((k % 15) + 1))); b.appendChild(s);
@@ -1275,9 +1293,10 @@ if (typeof module !== "undefined") module.exports = NPL;
     var box = $("giftSaves"); box.textContent = "";
     if (!gift) return;
     var pr = gift.proto, where = mode === "web" ? "in the game below" : "on your Mega Drive";
+    var t = Math.ceil(gift.left() / 1000), closes = " (This window closes in " + Math.floor(t / 60) + ":" + ("0" + t % 60).slice(-2) + " if nothing is sent.)";
     if (!gift.connected) giftNote("Connecting to the message server...");
-    else if (!gift.linked) giftNote("Ready: " + where + ", open Options > REWARDS.");
-    else if (pr.state === "done") giftNote(pr.news.filter(function (n) { return n.how === "new"; }).length ? "All sent. Choose them in the game: a save > MY ITEMS." : "Nothing new this time. Keep playing!");
+    else if (!gift.linked) giftNote("Ready: " + where + ", open Options > REWARDS." + closes);
+    else if (pr.state === "done") giftNote((pr.news.filter(function (n) { return n.how === "new"; }).length ? "All sent. Choose them in the game: a save > MY ITEMS." : "Nothing new this time. Keep playing!") + closes);
     else giftNote(pr.cur ? "Sending " + pr.cur.it.name + " to " + pr.cur.sv.name + "..." : "Reading your saves...");
     if (pr.state === "hello") return;
     if (pr.saves.length && !pr.storeOk) giftNote("This cartridge has no room for items (its save memory is 8 KB).", true);
@@ -1293,14 +1312,24 @@ if (typeof module !== "undefined") module.exports = NPL;
       box.appendChild(ul);
     });
   }
-  function giftStop() { if (gift) { gift.stop(); gift = null; } $("bGift").hidden = false; $("bGiftStop").hidden = true; }
+  var giftTick = null;
+  function giftStop() {
+    if (gift) { gift.stop(); gift = null; }
+    clearInterval(giftTick); giftTick = null;
+    $("bGift").hidden = false; $("bGiftStop").hidden = true;
+  }
   $("bGift").onclick = function () {
     if (lobby && lobby.room) { giftNote("End your pairing first (step 2): the adapter can only be in one place.", true); return; }
     if (!window.NPL_ITEMS) { giftNote("Couldn't load npl_items.js next to this page.", true); return; }
     giftStop();
     gift = new NPL.Gift({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, aid: lobbyAid(), akey: keyOf(lobbyAid()), catalog: window.NPL_ITEMS,
-                          extra: extraItems(), onchange: giftRender });
+                          extra: extraItems(), onchange: giftRender, onidle: function () {
+                            giftStop();
+                            giftNote("The rewards window closed after 3 minutes with nothing sent, and your adapter is free again. " +
+                                     "Press Send my rewards when your console is on Options > REWARDS.");
+                          } });
     gift.start();
+    giftTick = setInterval(giftRender, 1000);           /* the countdown */
     $("bGift").hidden = true; $("bGiftStop").hidden = false;
     giftRender();
   };

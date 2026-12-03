@@ -499,6 +499,33 @@ await until(() => dec.decode(broker.retained.get("neopoolmd/v1/adapter/d0d0d0d0/
 VB.stop(); VA.stop();
 await until(() => dec.decode(broker.retained.get("neopoolmd/v1/adapter/c0c0c0c0/status") || new Uint8Array()) === "0", "stopping a browser adapter says offline");
 
+// ---- 6. the rewards window: not a pairing, and it closes itself when nothing is sent ----
+const L = await lobby("a", "uidgggg", "GUS", "abab0007");
+L.start();
+await until(() => L.connected && L.players.has("uidaaaa"), "GUS joins the lobby");
+let idled = 0;
+const G = new NPL.Gift({ WebSocket: WS, url: "wss://test/mqtt", aid: "abab0007", akey: akeyOf("abab0007"), catalog: [], idleMs: 500, onidle: () => idled++ });
+G.start();
+await until(() => L.rewards, "the lobby sees its own rewards window has the adapter");
+check(!L.room && L.security() === "" && !L.peer, "and doesn't take it for a pairing");
+check(!L.invite("uidaaaa"), "challenges are paused while the rewards window is open");
+await until(() => C.players.get("uidgggg") && C.players.get("uidgggg").busy, "others see GUS as busy");
+check(G.left() > 0 && G.left() <= 500, "the window counts down");
+await until(() => idled === 1, "with nothing sent, the rewards window closes itself", 3000);
+check(!G.connected, "and disconnects");
+await until(() => !L.rewards && ctlOf("abab0007") && ctlOf("abab0007").room === "", "the adapter is free again (sealed, unpaired)");
+check(L.invite("uidaaaa"), "challenges work again"); L.cancel();
+// while the conversation keeps moving, it stays open
+let idled2 = 0;
+const G2 = new NPL.Gift({ WebSocket: WS, url: "wss://test/mqtt", aid: "abab0007", akey: akeyOf("abab0007"), catalog: [], idleMs: 500, onidle: () => idled2++ });
+G2.start();
+await until(() => G2.connected, "a second rewards window opens");
+for (let i = 0; i < 8; i++) { await wait(150); G2.deliver(new Uint8Array([72, 1, 1, 0, 0, 0, 1])); }   // the console keeps talking ('H')
+check(idled2 === 0 && G2.connected, "a window that's still sending or reading stays open past the quiet time");
+await until(() => idled2 === 1, "then closes once things go quiet", 3000);
+await until(() => !L.rewards, "and the lobby is back to normal");
+L.stop();
+
 [A2, C, D, F].forEach((l) => l.stop());
 console.log(`web_test: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
