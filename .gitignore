@@ -29,6 +29,10 @@ adapter/emu/gpgx/
 adapter/emu/out/
 tests/emu_test
 tests/config_check
+tests/sec_check
+tests/gift_console
+tests/gift_adapter
+tests/adapter_test
 # firmware build folders
 build/
 build-*/
@@ -37,3 +41,5 @@ adapter/pico/build/
 # Only the settings-free firmware at adapter/web/npl_adapter.uf2 is kept (CI/site serves that one).
 *.uf2
 !adapter/web/npl_adapter.uf2
+!adapter/web/npl_adapter_picow.uf2
+__pycache__/

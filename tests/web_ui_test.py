@@ -1,7 +1,7 @@
 """web_ui_test.py - the browser page (adapter/web/neopool_link.html) in headless Chrome, two players in
 "This browser" mode, with a test message server (WebSockets routed by Playwright) and a stand-in emulator
 (tests/web_mock_emu.js) in place of the WebAssembly one. Checks: both see each other, switch the game on,
-challenge and pair; the room reaches both emulators; the browser adapters carry messages both ways; keys
+challenge and pair securely (both show "Pairing secure" and the same check code); the room reaches both emulators; the browser adapters carry messages both ways; keys
 reach the game; the save memory is kept and restored; ending the pairing takes both out of the room.
 
     python3 tests/web_ui_test.py [chrome-path]       (needs: pip install playwright; a Chrome or Chromium)
@@ -143,6 +143,14 @@ async def main():
         check(not any(g.startswith("a0a0a0a0") for g in ga), "a browser doesn't get its own messages back")
         await A.wait_for_function("document.getElementById('vLed').className.includes('on')", timeout=5000)
         check("Linked" in await A.inner_text("#vText"), "the adapter light shows linked")
+        await A.wait_for_selector("text=Pairing secure", timeout=8000); await B.wait_for_selector("text=Pairing secure", timeout=8000)
+        check(True, "both pages show the pairing secure (each browser adapter confirmed its sealed room key)")
+        await A.click("text=Verify with your opponent"); await B.click("text=Verify with your opponent")
+        ca = await A.inner_text(".verify .code"); cb = await B.inner_text(".verify .code")
+        check(ca == cb and len(ca.split()) == 3, "both pages show the same check code (%s)" % ca)
+        await A.click("text=Yes, it matches")
+        await A.wait_for_selector("text=checked with BOB")
+        check(True, "confirming the code marks the pairing checked")
         await A.keyboard.down("ArrowRight"); await A.keyboard.down("KeyZ"); await A.wait_for_timeout(100)
         check(await A.evaluate("window.__mock.pad") == 0x48, "keys reach the game (right + A)")
         await A.keyboard.up("ArrowRight"); await A.keyboard.up("KeyZ")

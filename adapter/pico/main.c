@@ -1,4 +1,5 @@
-/* main.c - the Neo-Pool link adapter on a Raspberry Pi Pico 2 W (pico-sdk 2.x, PICO_BOARD=pico2_w).
+/* main.c - the Neo-Pool link adapter on a Raspberry Pi Pico 2 W or Pico W (pico-sdk 2.x, PICO_BOARD=pico2_w
+ * or pico_w: two builds, npl_adapter.uf2 and npl_adapter_picow.uf2).
  *
  *   core 1: the console's port 2 - bridge.c (the game's own link protocol, the other console's part) and
  *           chan.c (numbered, acknowledged packets to the other adapter), serviced without a pause
@@ -7,17 +8,23 @@
  *
  * The message server (topics under neopoolmd/v1/):
  *   adapter/<id>/status   "1" while we are connected (retained; our last will sets "0")
- *   adapter/<id>/room     the room the browser page has paired us into (retained, set by the page; "" none)
- *   room/<room>/<id>      what we send the other adapter; we listen to room/<room>/+ and skip our own
+ *   adapter/<id>/room     the room the browser page has paired us into and its room key, sealed with our
+ *                         adapter key (retained, set by the page; ../npl_sec.h). Anything else there is ignored.
+ *   adapter/<id>/ack      our answer once we are in that room (retained): the page shows "Pairing secure"
+ *   room/<room>/<id>      what we send the other adapter, each message signed with the room key; we listen to
+ *                         room/<room>/+, skip our own and drop any message whose signature doesn't check
  *
  * Wiring (adapter/README.md): GP2-GP5 = console pins 1-4 (D0-D3), GP6 = console pin 9 (TR: the console's
  * strobe, read), GP7 = console pin 7 (TH: our strobe), GND = pin 8, all through a bidirectional level
  * shifter. Every line is open drain here: an input, or driven low; never driven high.
  *
- * LED: off = no Wi-Fi; slow blink = reaching the message server; a blink every 2 s = ready, not paired
- * (pair in the browser page); a blink a second = paired, waiting for the other adapter; double blink =
+ * LED (the Pico's own): off = no Wi-Fi; slow blink = reaching the message server; a blink every 2 s = ready, not
+ * paired (pair in the browser page); a blink a second = paired, waiting for the other adapter; double blink =
  * both adapters there, waiting for the consoles; triple blink = both consoles are HOST (or both JOIN): set one
- * to the other; on = linked. Fast flicker: no settings. Every stage is also logged on the USB serial port. */
+ * to the other; on = linked. Fast flicker: no settings (or settings from before secure pairing).
+ * The optional LED on GP8 shows the same states, but the good ones fade in and out instead of blinking (it is
+ * on a PWM pin; the Pico's own LED hangs off the Wi-Fi chip and can only be on or off), and it plays three quick
+ * fades when the page's secure pairing has reached this adapter. Every stage is also logged on the USB serial port. */
 #include <stdio.h>
 #include <string.h>
 #include <stddef.h>
@@ -26,6 +33,7 @@
 #include "pico/cyw43_arch.h"
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
+#include "hardware/pwm.h"
 #include "lwip/dns.h"
 #include "lwip/ip_addr.h"
 #include "lwip/apps/mqtt.h"
@@ -33,11 +41,12 @@
 #include "config.h"
 #include "../bridge.h"
 #include "../chan.h"
+#include "../npl_sec.h"
 
 #define PIN_D0     2                     /* GP2-GP5: D0-D3 */
 #define PIN_PEER   6                     /* the console's strobe (its TR, pin 9) */
 #define PIN_OURS   7                     /* our strobe, to the console's TH (pin 7) */
-#define PIN_LED    8                     /* optional external LED (pin 11, through a resistor to GND): copies the built-in one */
+#define PIN_LED    8                     /* optional external LED (pin 11, through a resistor to GND): fades (PWM) */
 #define PREFIX     "neopoolmd/v1/"
 
 /* ---------------- the rings between the cores ---------------- */
@@ -151,6 +160,8 @@ static const npl_config_t *cfg = (const npl_config_t *)(XIP_BASE + CONFIG_OFFSET
 
 static bool config_ok(void)
 {
+    if (cfg->magic == CONFIG_MAGIC && cfg->version < CONFIG_VERSION)
+        printf("SETTINGS FROM AN OLDER PAGE (version %u, no adapter key): make the adapter file again in the browser page\n", cfg->version);
     if (cfg->magic != CONFIG_MAGIC || cfg->version != CONFIG_VERSION) return false;
     const uint8_t *p = (const uint8_t *)cfg;
     uint32_t s = 0;
@@ -168,17 +179,32 @@ static int dbg_err = 0;
 static ip_addr_t broker_ip;
 static uint64_t retry_at_us;
 static uint64_t mq_started_us;
-static char client_id[24], t_status[64], t_ctl[64];
+static char client_id[24], t_status[64], t_ctl[64], t_ack[64];
 static char room[17], t_pub[64], t_sub[64];
+static uint8_t room_key[SEC_ROOM_KEY];  /* this pairing's key: signs and checks every room message */
+static uint32_t ctl_ctr;                /* the newest control message taken since power-on (its page clock) */
+static bool ctl_seen;
+static uint32_t dropped;                /* room messages whose signature didn't check */
+static volatile uint32_t flourish_at;   /* ms: the "secured" fades start (0 none) */
 static bool room_live;                  /* subscribed to the room and told core 1 */
 static bool room_sub_pending;           /* SUBSCRIBE sent, SUBACK not yet back */
-static char in_topic[96]; static uint8_t in_buf[FMAX]; static uint16_t in_n; static bool in_skip;
+#define IN_MAX (1 + CH_ID + SEC_CTL_MAX + 16)   /* 'M' sender message: a room message and its tag, or a control message */
+static char in_topic[96]; static uint8_t in_buf[IN_MAX]; static uint16_t in_n; static bool in_skip;
 
 static void post(const uint8_t *f, uint16_t n) { while (!ring_put(&to_link, f, n)) tight_loop_contents(); }
 
 static void room_left(void)
 {
     if (room_live) { const uint8_t x = 'X'; post(&x, 1); room_live = false; }
+}
+
+/* tell the page we took its control message (it checks this with our adapter key: "Pairing secure") */
+static void send_ack(void)
+{
+    if (!mq || mq_st != MQ_UP || !ctl_seen) return;
+    uint8_t a[SEC_ACK_LEN];
+    sec_ack(cfg->key, cfg->id, ctl_ctr, room, a);
+    mqtt_publish(mq, t_ack, a, sizeof a, 0, 1, NULL, NULL);
 }
 
 static void on_room_sub(void *arg, err_t err)
@@ -191,21 +217,29 @@ static void on_room_sub(void *arg, err_t err)
     const uint8_t u[3] = { 'U', (uint8_t)(ep >> 8), (uint8_t)ep };
     post(u, 3);                                        /* core 1: in the room, a new epoch */
     room_live = true;
-    printf("ROOM: in %s (listening on %s, sending on %s)\n", room, t_sub, t_pub);
+    printf("ROOM: in %s (listening on %s, sending on %s), messages signed\n", room, t_sub, t_pub);
+    send_ack();
+    flourish_at = to_ms_since_boot(get_absolute_time()) | 1;   /* the LED's "secured" fades */
 }
 
-static bool room_ok(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; }
-
-static void set_room(const uint8_t *p, uint16_t n)    /* the page has (un)paired us */
+/* the page has (un)paired us: a control message, sealed with our adapter key (../npl_sec.h) */
+static void ctl_in(const uint8_t *p, uint16_t n)
 {
-    char r[17]; uint16_t k = 0;
-    for (uint16_t i = 0; i < n && k < 16; i++) if (room_ok((char)p[i])) r[k++] = (char)p[i];
-    r[k] = 0;
-    if (!strcmp(r, room) && (room_live || room_sub_pending || !room[0])) return;
+    char r[SEC_ROOM_MAX + 1]; uint8_t k[SEC_ROOM_KEY]; uint32_t ctr;
+    if (!n) return;                                    /* cleared */
+    if (!sec_ctl_open(cfg->key, cfg->id, p, n, &ctr, r, k)) {
+        printf("ROOM: a control message that isn't from this adapter's page (or from an old page): ignored. "
+               "Make the adapter file again if the page was updated.\n");
+        return;
+    }
+    if (ctl_seen && ctr < ctl_ctr) { printf("ROOM: an older control message (replayed?): ignored\n"); return; }
+    const bool same = ctl_seen && !strcmp(r, room) && sec_equal(k, room_key, SEC_ROOM_KEY);
+    ctl_seen = true; ctl_ctr = ctr;
+    if (same && (room_live || room_sub_pending || !room[0])) { if (!room[0] || room_live) send_ack(); return; }
     if (room[0] && mq && mq_st == MQ_UP) mqtt_unsubscribe(mq, t_sub, NULL, NULL);
     room_left();
-    strcpy(room, r);
-    if (!room[0]) return;
+    strcpy(room, r); memcpy(room_key, k, SEC_ROOM_KEY);
+    if (!room[0]) { printf("ROOM: unpaired\n"); send_ack(); return; }
     snprintf(t_pub, sizeof t_pub, PREFIX "room/%s/%s", room, cfg->id);
     snprintf(t_sub, sizeof t_sub, PREFIX "room/%s/+", room);
     if (mq && mq_st == MQ_UP && mqtt_subscribe(mq, t_sub, 0, on_room_sub, NULL) == ERR_OK) room_sub_pending = true;
@@ -227,13 +261,20 @@ static void on_pub_data(void *arg, const u8_t *data, u16_t len, u8_t flags)
         else { memcpy(&in_buf[1 + CH_ID + in_n], data, len); in_n = (uint16_t)(in_n + len); }
     }
     if (!(flags & MQTT_DATA_FLAG_LAST) || in_skip) return;
-    if (!strcmp(in_topic, t_ctl)) { set_room(&in_buf[1 + CH_ID], in_n); return; }
+    if (!strcmp(in_topic, t_ctl)) { ctl_in(&in_buf[1 + CH_ID], in_n); return; }
     if (room[0] && !strncmp(in_topic, t_sub, strlen(t_sub) - 1)) {   /* room/<room>/<sender> */
         const char *sender = in_topic + strlen(t_sub) - 1;
         if (strlen(sender) != CH_ID || !strcmp(sender, cfg->id) || !room_live) return;   /* ours, or not in yet */
+        if (!sec_room_verify(room_key, sender, &in_buf[1 + CH_ID], in_n)) {             /* not signed with our room key */
+            if ((dropped++ & 63) == 0) printf("ROOM: dropped a message from %s that isn't signed with this pairing's key (%lu so far)\n",
+                                              sender, (unsigned long)dropped);
+            return;
+        }
+        const uint16_t n = (uint16_t)(1 + CH_ID + in_n - SEC_TAG);
+        if (n > FMAX) return;
         in_buf[0] = 'M';
         memcpy(&in_buf[1], sender, CH_ID);
-        post(in_buf, (uint16_t)(1 + CH_ID + in_n));
+        post(in_buf, n);
     }
 }
 
@@ -259,10 +300,11 @@ static void on_connect(mqtt_client_t *client, void *arg, mqtt_connection_status_
     dbg_err = 0;
     mq_st = MQ_UP;
     mqtt_set_inpub_callback(client, on_pub_start, on_pub_data, NULL);
-    mqtt_subscribe(client, t_ctl, 0, NULL, NULL);      /* the room the page gives us (retained) */
+    mqtt_subscribe(client, t_ctl, 0, NULL, NULL);      /* the room the page gives us (retained, sealed) */
     mqtt_publish(client, t_status, "1", 1, 0, 1, NULL, NULL);
     room_sub_pending = false;
     if (room[0] && mqtt_subscribe(client, t_sub, 0, on_room_sub, NULL) == ERR_OK) room_sub_pending = true;   /* back in after a drop */
+    else if (ctl_seen && !room[0]) send_ack();
 }
 
 /* lwip_strerr() is empty unless LWIP_DEBUG is on, so name the codes mqtt_client_connect() can return. */
@@ -321,28 +363,69 @@ static void mq_start(void)
     else if (e != ERR_INPROGRESS) mq_drop();
 }
 
-static void led(bool on)
+/* The Pico's own LED (on the Wi-Fi chip: on or off only, each change an SPI command, so only changes are sent) */
+static void led_onboard(bool on)
 {
-    static int last = -1;                              /* the CYW43 LED is an SPI command: only send changes */
+    static int last = -1;
     if (last == (int)on) return;
     last = on;
-    cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on); gpio_put(PIN_LED, on);
+    cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on);
+}
+
+/* The optional LED on GP8: hardware PWM, 0-1000 (perceived brightness; squared for the eye) */
+static uint led_slice;
+static void led_ext_init(void)
+{
+    gpio_set_function(PIN_LED, GPIO_FUNC_PWM);
+    led_slice = pwm_gpio_to_slice_num(PIN_LED);
+    pwm_config c = pwm_get_default_config();             /* wrap 65535: ~2 kHz at 125-150 MHz, no flicker */
+    pwm_init(led_slice, &c, true);
+    pwm_set_gpio_level(PIN_LED, 0);
+}
+static void led_ext(uint32_t b)
+{
+    static uint32_t last = ~0u;
+    if (b > 1000) b = 1000;
+    if (b == last) return;
+    last = b;
+    pwm_set_gpio_level(PIN_LED, (uint16_t)(b * b * 65535u / 1000000u));
+}
+static void led(bool on) { led_onboard(on); led_ext(on ? 1000 : 0); }   /* hard: both LEDs the same */
+
+/* a smooth rise and fall over one period: 0 -> 1000 -> 0 (cosine-like, from a small table) */
+static uint32_t breath(uint32_t ms, uint32_t period)
+{
+    static const uint16_t q[17] = { 0, 10, 38, 84, 146, 222, 309, 402, 500, 598, 691, 778, 854, 916, 962, 990, 1000 };
+    const uint32_t t = (ms % period) * 64 / period;    /* 0-63 */
+    const uint32_t u = t < 32 ? t : 63 - t;            /* 0-31-0 */
+    return q[u / 2] + (u & 1 ? (q[u / 2 + 1] - q[u / 2]) / 2 : 0);
+}
+/* soft pulses: n fades of len ms each, then the rest of the period dark */
+static uint32_t pulses(uint32_t ms, uint32_t period, uint32_t n, uint32_t len)
+{
+    const uint32_t t = ms % period;
+    return t < n * len ? breath(t % len, len) : 0;
 }
 
 static void led_frame(bool wifi)
 {
     const uint32_t ms = to_ms_since_boot(get_absolute_time());
-    bool on;
+    bool on; int soft = -1;                            /* soft >= 0: the external LED fades at this level instead */
     if (!wifi) on = false;
     else if (mq_st != MQ_UP) on = dbg_err ? (((ms % 2000) / 250 < (uint32_t)dbg_err) && (((ms % 2000) % 250) < 120)) : ((ms / 500) & 1);
-    else if (!room[0]) on = (ms % 2000) < 80;                          /* ready: pair in the page */
+    else if (!room[0]) { on = (ms % 2000) < 80; soft = (int)breath(ms, 4000); }                  /* ready: pair in the page */
     else switch (led_state) {
-        case 3:  on = true; break;                                     /* linked */
-        case 2:  { const uint32_t t = ms % 1000; on = t < 80 || (t >= 200 && t < 280); break; }   /* double */
-        case 4:  { const uint32_t t = ms % 1000; on = t < 80 || (t >= 200 && t < 280) || (t >= 400 && t < 480); break; }   /* triple: both HOST or both JOIN */
-        default: on = (ms % 1000) < 80; break;                         /* waiting for the other adapter */
+        case 3:  on = true; soft = 150 + (int)breath(ms, 3000) * 85 / 100; break;                 /* linked: a steady breath */
+        case 2:  { const uint32_t t = ms % 1000; on = t < 80 || (t >= 200 && t < 280);            /* both adapters there */
+                   soft = (int)pulses(ms, 1600, 2, 400); break; }
+        case 4:  { const uint32_t t = ms % 1000; on = t < 80 || (t >= 200 && t < 280) || (t >= 400 && t < 480); break; }   /* both HOST / JOIN: a problem, hard */
+        default: on = (ms % 1000) < 80; soft = (int)breath(ms, 2000); break;                     /* waiting for the other adapter */
     }
-    led(on);
+    led_onboard(on);
+    const uint32_t f = flourish_at;
+    if (f && ms - f < 900) { led_ext(pulses(ms - f, 900, 3, 300)); return; }   /* "secured": three quick fades */
+    if (f) flourish_at = 0;
+    led_ext(soft >= 0 ? (uint32_t)soft : on ? 1000 : 0);
 }
 
 /* The console side, once a second on the USB serial port when something changed (core 1's state, read as it is:
@@ -411,6 +494,25 @@ static void shifter_check(void)
     else printf("SHIFTER CHECK: all 6 lines pulled up on the 3.3 V side (this can't test the wires to the console: LINK TEST's LINES does)\n");
 }
 
+/* Wi-Fi security (the page's More settings). Automatic asks for WPA2 or WPA3, whichever the router offers; if
+ * that join fails it tries WPA2 only next time (some routers are fussy about the mixed request), and so on. */
+#ifndef CYW43_AUTH_WPA3_WPA2_AES_PSK
+#define CYW43_AUTH_WPA3_WPA2_AES_PSK CYW43_AUTH_WPA2_MIXED_PSK   /* an SDK without WPA3: WPA2 */
+#endif
+#ifndef CYW43_AUTH_WPA3_SAE_AES_PSK
+#define CYW43_AUTH_WPA3_SAE_AES_PSK CYW43_AUTH_WPA3_WPA2_AES_PSK
+#endif
+static uint32_t wifi_auth(uint8_t wsec, uint32_t tries)
+{
+    if (wsec == WSEC_WPA2) return CYW43_AUTH_WPA2_MIXED_PSK;
+    if (wsec == WSEC_WPA3) return CYW43_AUTH_WPA3_SAE_AES_PSK;
+    return (tries & 1) ? CYW43_AUTH_WPA2_MIXED_PSK : CYW43_AUTH_WPA3_WPA2_AES_PSK;
+}
+static const char *auth_name(uint32_t a)
+{
+    return a == CYW43_AUTH_WPA2_MIXED_PSK ? "WPA2" : a == CYW43_AUTH_WPA3_SAE_AES_PSK ? "WPA3" : "WPA2 or WPA3";
+}
+
 int main(void)
 {
     stdio_init_all();
@@ -422,9 +524,7 @@ int main(void)
     gpio_put_masked(all, 0);
     for (int p = PIN_D0; p <= PIN_OURS; p++) gpio_disable_pulls(p);
     shifter_check();
-    gpio_init(PIN_LED);                                /* the external LED: an output, off (fine with nothing fitted) */
-    gpio_set_dir(PIN_LED, GPIO_OUT);
-    gpio_put(PIN_LED, 0);
+    led_ext_init();                                    /* the external LED: PWM, off (fine with nothing fitted) */
     multicore_launch_core1(core1_main);                /* the console is looked after from now on */
     sleep_ms(20);
     printf("NEO-POOL ADAPTER: core 1 reads the console's lines %lu times/ms; settle %u reads, strobe %u reads\n",
@@ -442,27 +542,32 @@ int main(void)
     snprintf(client_id, sizeof client_id, "npl-%s-%04x", cfg->id, (unsigned)(time_us_32() & 0xFFFF));
     snprintf(t_status, sizeof t_status, PREFIX "adapter/%s/status", cfg->id);
     snprintf(t_ctl, sizeof t_ctl, PREFIX "adapter/%s/room", cfg->id);
+    snprintf(t_ack, sizeof t_ack, PREFIX "adapter/%s/ack", cfg->id);
     cyw43_arch_enable_sta_mode();
     bool wifi = false;
+    uint32_t tries = 0;                                /* failed joins in a row (Automatic security alternates) */
     uint8_t f[FMAX];
-    static uint8_t pend[FMAX]; static int pend_n = -1;
+    static uint8_t pend[FMAX + SEC_TAG]; static int pend_n = -1;
     for (;;) {
         if (!wifi) {
             led(false);
             cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);     /* start clean after a drop */
             printf("WIFI: joining \"%s\"...\n", cfg->ssid);
             const bool open = cfg->pass[0] == 0;           /* pass is an array: test its first char, not the pointer */
-            const int rc = cyw43_arch_wifi_connect_timeout_ms(cfg->ssid, open ? NULL : cfg->pass,
-                                                              open ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_MIXED_PSK, 20000);
+            const uint32_t auth = open ? CYW43_AUTH_OPEN : wifi_auth(cfg->wsec, tries);
+            printf("WIFI: security %s\n", open ? "none (open network)" : auth_name(auth));
+            const int rc = cyw43_arch_wifi_connect_timeout_ms(cfg->ssid, open ? NULL : cfg->pass, auth, 20000);
             wifi = rc == 0;
             if (!wifi) {
                 printf("WIFI FAIL: rc=%d link=%d\n", rc, cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA));
+                tries++;
                 sleep_ms(2000); continue;
             }
             /* Wi-Fi power saving off (set after every join): steadier ping, less jitter between the consoles.
                The same setting as MicroPython's wlan.config(pm=0xa11140). */
             cyw43_wifi_pm(&cyw43_state, cyw43_pm_value(CYW43_NO_POWERSAVE_MODE, 200, 1, 1, 10));
             printf("WIFI UP! IP: %s\n", ip4addr_ntoa(netif_ip4_addr(netif_default)));
+            if (!open && cfg->wsec == WSEC_AUTO) tries &= 1;   /* keep using what worked */
             retry_at_us = 0;
         }
         cyw43_arch_poll();
@@ -476,7 +581,10 @@ int main(void)
         if (mq_st == MQ_UP && room_live) {
             /* core 1's messages to the room, while the client has room for them */
             for (int k = 0; k < 8; k++) {
-                if (pend_n < 0) pend_n = ring_get(&to_net, pend);
+                if (pend_n < 0) {
+                    pend_n = ring_get(&to_net, pend);
+                    if (pend_n >= 0) { sec_room_tag(room_key, cfg->id, pend, (size_t)pend_n, &pend[pend_n]); pend_n += SEC_TAG; }   /* signed */
+                }
                 if (pend_n < 0 || mqtt_publish(mq, t_pub, pend, (u16_t)pend_n, 0, 0, NULL, NULL) != ERR_OK) break;
                 pend_n = -1;
             }

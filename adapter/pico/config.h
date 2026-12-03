@@ -1,19 +1,31 @@
-/* config.h - the adapter's settings, kept in the last 4 KB sector of the Pico 2 W's flash.
+/* config.h - the adapter's settings, kept in the last 4 KB sector of the Pico's flash (the end of 4 MB on a
+ * Pico 2 W, of 2 MB on a Pico W).
  *
  * The browser page (adapter/web/neopool_link.html) writes them: it adds one 256-byte UF2 block for this
  * address to the firmware's UF2, so one drag puts both on the Pico. The layout here and in the page must
  * match (CONFIG_VERSION; the page's tests check it against this file).
  *
  * There is no room or IP address in here: the page pairs players in its lobby and tells each adapter its
- * room through the message server (topic neopoolmd/v1/adapter/<id>/room), so an adapter is set up once. */
+ * room through the message server (topic neopoolmd/v1/adapter/<id>/room), so an adapter is set up once.
+ * That message is sealed with the adapter key below, which only this adapter and the page that made its file
+ * know (adapter/npl_sec.h). Version 3 added the key and the Wi-Fi security choice: a version-2 block is
+ * refused (the adapter asks for a new file: it can't take part in secure pairing without a key). */
 #ifndef NPL_CONFIG_H
 #define NPL_CONFIG_H
 
 #include <stdint.h>
 
 #define CONFIG_MAGIC   0x414C504Eu       /* "NPLA" */
-#define CONFIG_VERSION 2
-#define CONFIG_OFFSET  (4u * 1024 * 1024 - 4096)   /* from the start of flash: the last sector of 4 MB */
+#define CONFIG_VERSION 3
+#ifndef PICO_FLASH_SIZE_BYTES
+#define PICO_FLASH_SIZE_BYTES (4u * 1024 * 1024)  /* the Pico 2 W (the board header sets it: 2 MB on a Pico W) */
+#endif
+#define CONFIG_OFFSET  ((uint32_t)PICO_FLASH_SIZE_BYTES - 4096)   /* from the start of flash: its last sector */
+
+/* Wi-Fi security (wsec) */
+#define WSEC_AUTO      0                  /* WPA2 or WPA3, whichever the router offers (WPA2 only if that fails) */
+#define WSEC_WPA2      1
+#define WSEC_WPA3      2
 
 typedef struct {
     uint32_t magic;
@@ -27,8 +39,12 @@ typedef struct {
     uint16_t port;                        /* its plain MQTT port (1883; little-endian, as on the Pico) */
     char     id[9];                       /* this adapter's id: 8 hex digits, made by the page */
     char     name[17];                    /* this adapter's / player's name */
+    uint8_t  wsec;                        /* WSEC_AUTO / WSEC_WPA2 / WSEC_WPA3 (byte 198) */
+    uint8_t  pad;
+    uint8_t  key[16];                     /* the adapter key (byte 200): seals the page's control messages */
     uint32_t sum;                         /* the bytes above added up (a wrong or missing block: no settings) */
 } npl_config_t;
+_Static_assert(sizeof(npl_config_t) == 220, "the page writes 220 bytes (CONFIG_SIZE in neopool_link.html)");
 
 /* The countries the CYW43 driver knows (pico-sdk lib/cyw43-driver/src/cyw43_country.h) that the browser page
  * offers. Anything else is worldwide ("XX": passive channels 12-14). Keep in step with COUNTRIES in

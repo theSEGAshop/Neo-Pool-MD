@@ -84,6 +84,13 @@ details { margin-top: 12px; font-size: 14px; color: var(--ivory-dim); } summary 
 .panel { margin: 18px 10px 0; padding: 16px 18px; border-radius: 12px; background: rgba(0,0,0,.30); max-width: 64ch; }
 .panel h3 { margin: 0 0 4px; font: 600 20px var(--head); }
 .panel .actions { margin-top: 10px; }
+.secure { display: inline-flex; align-items: center; gap: 8px; margin: 8px 0 2px; padding: 4px 12px; border-radius: 999px; font-weight: 600; font-size: 15px; }
+.secure.ok { background: rgba(72,209,122,.16); color: #8FE6AE; }
+.secure.wait { background: rgba(244,180,0,.14); color: #F5D376; }
+.secure.warn { background: rgba(255,155,138,.16); color: #FFB4A6; }
+.verify { margin-top: 8px; font-size: 14px; color: var(--ivory-dim); }
+.verify .code { display: inline-block; margin: 6px 0; padding: 6px 14px; border-radius: 8px; background: rgba(0,0,0,.35);
+  font: 600 22px var(--head); letter-spacing: .08em; color: var(--ivory); }
 .cue-in { animation: cue .5s ease-out; }
 @keyframes cue { from { transform: translateX(-14px); opacity: .2; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .cue-in { animation: none; } .ball .sphere { transition: none; } }
@@ -157,7 +164,9 @@ footer a { color: var(--chalk); }
         <div class="idline">Browser adapter ID <b id="vaidText">--------</b></div>
       </div>
       <div id="mdSetup">
-      <p class="quiet">Set up your Pico 2 W once. Your Wi-Fi password goes into the adapter's file only: it is not stored here or sent anywhere.</p>
+      <p class="quiet">Set up your Pico once. Your Wi-Fi password goes into the adapter's file only: it is not stored here or sent anywhere.</p>
+      <label for="fBoard">Your Pico</label>
+      <select id="fBoard"></select>
       <label for="fSsid">Wi-Fi name</label>
       <input id="fSsid" maxlength="32" autocomplete="off">
       <label for="fPass">Wi-Fi password</label>
@@ -170,18 +179,21 @@ footer a { color: var(--chalk); }
       <div class="note" id="setupNote" role="status"></div>
       <details>
         <summary>How to put it on the adapter</summary>
-        <p>Hold the Pico's BOOTSEL button while you plug it into this PC. It opens like a USB stick named RP2350. Drag the file onto it (or use "Write it to the Pico" in Chrome or Edge). The Pico restarts by itself.</p>
+        <p>Hold the Pico's BOOTSEL button while you plug it into this PC. It opens like a USB stick (named <b id="driveName">RP2350</b>). Drag the file onto it (or use "Write it to the Pico" in Chrome or Edge). The Pico restarts by itself.</p>
         <p>Its light then shows how it's doing: a blink every 2 seconds means it's ready, and you can pair it here.</p>
+        <p>Made your adapter file before secure pairing came in? Make it again and put it on the Pico: older files can't take part (the light flickers fast).</p>
       </details>
       <details>
         <summary>More settings</summary>
-        <label for="fAid">Adapter ID (use the ID of an adapter you set up on another computer)</label>
-        <div class="row"><input id="fAid" maxlength="8" spellcheck="false"><button class="plain narrow" id="bNewAid" type="button">New</button></div>
+        <label for="fAid">Adapter code: the adapter's ID and its secret key. To use this adapter from another computer, copy this code into the same box there. Keep it to yourself.</label>
+        <div class="row"><input id="fAid" maxlength="41" spellcheck="false" autocomplete="off"><button class="plain narrow" id="bNewAid" type="button">New</button></div>
+        <label for="fWsec">Wi-Fi security</label>
+        <select id="fWsec"></select>
         <label for="fCountry">Wi-Fi country (sets the channels the adapter may use; "Other" if yours isn't listed)</label>
         <select id="fCountry"></select>
         <label for="fBroker">Message server</label>
         <select id="fBroker"></select>
-        <label for="fFw">Firmware file (if the page can't load npl_adapter.uf2 by itself)</label>
+        <label for="fFw">Firmware file (if the page can't load <span id="fwName">npl_adapter.uf2</span> by itself)</label>
         <input id="fFw" type="file" accept=".uf2">
       </details>
       </div>
@@ -224,6 +236,7 @@ footer a { color: var(--chalk); }
     </section>
   </main>
   <footer>Players and moves pass through a free public message server, where others could see them. Use a name you're happy to share. Your Wi-Fi details never leave your adapter.
+    Pairings are secured automatically: each pair of adapters signs its messages with a key only those two players' pages worked out, so nobody else can join in or change a move.
     <br>The browser version runs on <a href="https://github.com/ekeeke/Genesis-Plus-GX">Genesis Plus GX</a> by Charles MacDonald and Eke-Eke (free for non-commercial use).</footer>
 </div>
 
@@ -248,6 +261,136 @@ var NPL = (function () {
   function newAdapterId() { return rand(8, "0123456789abcdef"); }
   function newRoom() { return rand(10, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"); }
   function newUid() { return rand(12, "abcdefghijkmnpqrstuvwxyz23456789"); }
+  function randBytes(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
+  function toHex(u) { var s = ""; for (var i = 0; i < u.length; i++) s += (u[i] < 16 ? "0" : "") + u[i].toString(16); return s; }
+  function fromHex(h) { var u = new Uint8Array(h.length >> 1); for (var i = 0; i < u.length; i++) u[i] = parseInt(h.substr(2 * i, 2), 16); return u; }
+  function cat() {
+    var parts = Array.prototype.slice.call(arguments).map(function (x) { return typeof x === "string" ? utf8(x) : x; }), n = 0, at = 0;
+    parts.forEach(function (x) { n += x.length; });
+    var u = new Uint8Array(n); parts.forEach(function (x) { u.set(x, at); at += x.length; });
+    return u;
+  }
+  function be32(v) { return new Uint8Array([v >>> 24 & 255, v >>> 16 & 255, v >>> 8 & 255, v & 255]); }
+
+  /* ---- the link's message security: the same as adapter/npl_sec.c (read its header for the formats; the tests
+   * check the two against each other). SHA-256 and HMAC here are plain and synchronous, so the emulator's
+   * per-frame messages need no promises; only the pairing's key exchange (ECDH) uses the browser's crypto. ---- */
+  var SHA_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
+  function sha256(msg) {
+    var n = msg.length, total = ((n + 9 + 63) >> 6) << 6, p = new Uint8Array(total), w = new Uint32Array(64);
+    p.set(msg); p[n] = 0x80;
+    var bits = n * 8; for (var i = 0; i < 8; i++) p[total - 1 - i] = Math.floor(bits / Math.pow(2, 8 * i)) & 255;
+    var h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    function ror(x, k) { return (x >>> k) | (x << (32 - k)); }
+    for (var o = 0; o < total; o += 64) {
+      for (i = 0; i < 16; i++) w[i] = (p[o + 4 * i] << 24) | (p[o + 4 * i + 1] << 16) | (p[o + 4 * i + 2] << 8) | p[o + 4 * i + 3];
+      for (i = 16; i < 64; i++) {
+        var s0 = ror(w[i - 15], 7) ^ ror(w[i - 15], 18) ^ (w[i - 15] >>> 3), s1 = ror(w[i - 2], 17) ^ ror(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+      for (i = 0; i < 64; i++) {
+        var t1 = (hh + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0;
+        var t2 = ((ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+    var out = new Uint8Array(32);
+    for (i = 0; i < 8; i++) { out[4 * i] = h[i] >>> 24; out[4 * i + 1] = h[i] >>> 16 & 255; out[4 * i + 2] = h[i] >>> 8 & 255; out[4 * i + 3] = h[i] & 255; }
+    return out;
+  }
+  function hmac(key) {                                     /* hmac(key, part, part...): parts are bytes or strings */
+    var k = new Uint8Array(64); k.set(key.length > 64 ? sha256(key) : key);
+    var ip = new Uint8Array(64), op = new Uint8Array(64);
+    for (var i = 0; i < 64; i++) { ip[i] = k[i] ^ 0x36; op[i] = k[i] ^ 0x5c; }
+    var msg = cat.apply(null, Array.prototype.slice.call(arguments, 1));
+    return sha256(cat(op, sha256(cat(ip, msg))));
+  }
+  function same(a, b) { if (!a || !b || a.length !== b.length) return false; var d = 0; for (var i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; }
+  var lastCtr = 0;
+  function nextCtr() { lastCtr = Math.max(Math.floor(Date.now() / 1000), lastCtr + 1); return lastCtr; }   /* the page's clock, never twice */
+  var Sec = {
+    ROOM_TAG: 12,
+    ctlSeal: function (key, id, ctr, nonce, room, rk) {
+      room = room || ""; var pt = cat(new Uint8Array([room.length]), room, room ? rk : new Uint8Array(0));
+      var head = cat(new Uint8Array([75, 1]), be32(ctr), nonce);
+      for (var off = 0, blk = 0; off < pt.length; off += 32, blk++) {
+        var ks = hmac(key, "NPLE", head.subarray(1), new Uint8Array([blk]));
+        for (var i = 0; i < 32 && off + i < pt.length; i++) pt[off + i] ^= ks[i];
+      }
+      var body = cat(head, pt);
+      return cat(body, hmac(key, "NPLT", id, body).subarray(0, 16));
+    },
+    ctlOpen: function (key, id, m) {                       /* {ctr, room, rk} or null */
+      if (!m || m.length < 31 || m.length > 79 || m[0] !== 75 || m[1] !== 1) return null;
+      var body = m.subarray(0, m.length - 16);
+      if (!same(hmac(key, "NPLT", id, body).subarray(0, 16), m.subarray(m.length - 16))) return null;
+      var pt = m.slice(14, m.length - 16), head = m.subarray(0, 14);
+      for (var off = 0, blk = 0; off < pt.length; off += 32, blk++) {
+        var ks = hmac(key, "NPLE", head.subarray(1), new Uint8Array([blk]));
+        for (var i = 0; i < 32 && off + i < pt.length; i++) pt[off + i] ^= ks[i];
+      }
+      var rn = pt[0];
+      if (rn > 16 || pt.length !== 1 + rn + (rn ? 32 : 0)) return null;
+      var room = dec.decode(pt.subarray(1, 1 + rn));
+      if (rn && !/^[A-Z0-9]+$/.test(room)) return null;
+      return { ctr: ((m[2] << 24) | (m[3] << 16) | (m[4] << 8) | m[5]) >>> 0, room: room, rk: rn ? pt.slice(1 + rn) : null };
+    },
+    ack: function (key, id, ctr, room) { var c = be32(ctr); return cat(new Uint8Array([65, 1]), c, hmac(key, "NPLA", id, c, room || "").subarray(0, 16)); },
+    roomTag: function (rk, sender, m) { return hmac(rk, "NPLR", sender, m).subarray(0, 12); },
+    roomSign: function (rk, sender, m) { return cat(m, Sec.roomTag(rk, sender, m)); },
+    roomOpen: function (rk, sender, w) {                   /* the message without its tag, or null */
+      if (!rk || !w || w.length <= 12) return null;
+      var m = w.subarray(0, w.length - 12);
+      return same(Sec.roomTag(rk, sender, m), w.subarray(w.length - 12)) ? m.slice() : null;
+    }
+  };
+
+  /* ---- the pairing's key exchange: each browser has one ECDH key (P-256) of its own, kept in its storage. The
+   * challenger sends a commitment (a hash of its public key) with the challenge, the other player answers with
+   * their public key, then the challenger reveals its own: a server in the middle can't pick keys that make the
+   * two players' check codes agree. Both sides get the same shared secret, and from it the room key (one per
+   * room) and the check code ("CUE 7 RACK") the players can read out to each other. ---- */
+  var CODE_WORDS = ["CUE", "RACK", "BALL", "SPOT", "BREAK", "POCKET", "RAIL", "CHALK", "BANK", "KISS", "DRAW", "SCREW", "SPIN", "SAFE", "SHOT", "TABLE",
+                    "CLOTH", "BAIZE", "FRAME", "RUN", "SNOOKER", "MASSE", "JUMP", "STRIPE", "SOLID", "EIGHT", "NINE", "BLACK", "RED", "YELLOW", "BLUE", "GREEN",
+                    "PINK", "BROWN", "WHITE", "CORNER", "MIDDLE", "LAG", "PUSH", "FOUL", "SCRATCH", "TIP", "FERRULE", "BUTT", "BRIDGE", "REST", "SPIDER", "SWAN",
+                    "LEGEND", "HUSTLE", "CLEAR", "DOUBLE", "PLANT", "SET", "COMBO", "NAP", "SLATE", "DIAMOND", "APEX", "TRIANGLE", "LEAVE", "STUN", "ROLL", "DROP"];
+  function b64u(u) { var s = ""; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+  function unb64u(s) { var b = atob(String(s).replace(/-/g, "+").replace(/_/g, "/")), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  var EC = { name: "ECDH", namedCurve: "P-256" };
+  var Keys = {
+    ok: function () { return !!(typeof crypto !== "undefined" && crypto.subtle); },
+    make: function () {                                    /* {pub, priv, jwk}: jwk is what the page stores */
+      return crypto.subtle.generateKey(EC, true, ["deriveBits"]).then(function (kp) {
+        return Promise.all([crypto.subtle.exportKey("raw", kp.publicKey), crypto.subtle.exportKey("jwk", kp.privateKey)])
+          .then(function (r) { return { pub: b64u(new Uint8Array(r[0])), priv: kp.privateKey, jwk: r[1] }; });
+      });
+    },
+    load: function (jwk) {
+      var pubJwk = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, ext: true };
+      return Promise.all([crypto.subtle.importKey("jwk", jwk, EC, true, ["deriveBits"]), crypto.subtle.importKey("jwk", pubJwk, EC, true, [])])
+        .then(function (r) { return crypto.subtle.exportKey("raw", r[1]).then(function (raw) { return { pub: b64u(new Uint8Array(raw)), priv: r[0], jwk: jwk }; }); });
+    },
+    commit: function (pub) { return toHex(sha256(utf8("NPL1 commit " + pub))).slice(0, 32); },
+    derive: function (priv, peerPub, room) {               /* {rk, code} */
+      var raw; try { raw = unb64u(peerPub); } catch (e) { return Promise.reject(new Error("bad key")); }
+      if (raw.length !== 65 || raw[0] !== 4) return Promise.reject(new Error("bad key"));
+      return crypto.subtle.importKey("raw", raw, EC, false, []).then(function (pk) {
+        return crypto.subtle.deriveBits({ name: "ECDH", public: pk }, priv, 256);
+      }).then(function (bits) {
+        var shared = new Uint8Array(bits), c = sha256(cat("NPL1 code ", shared));
+        return { rk: sha256(cat("NPL1 room ", shared, room)),
+                 code: CODE_WORDS[c[0] & 63] + " " + (c[1] % 10) + " " + CODE_WORDS[c[2] & 63] };
+      });
+    }
+  };
 
   /* ---- a small MQTT 3.1.1 client over a WebSocket ---- */
   function topicMatch(filter, topic) {
@@ -322,8 +465,17 @@ var NPL = (function () {
   };
 
   /* ---- the adapter's settings block and its UF2 (adapter/pico/config.h) ---- */
-  var CONFIG_MAGIC = 0x414C504E, CONFIG_VERSION = 2, FLASH = 0x10000000;
-  var CONFIG_ADDR = FLASH + 4 * 1024 * 1024 - 4096, CONFIG_SIZE = 204;
+  var CONFIG_MAGIC = 0x414C504E, CONFIG_VERSION = 3, FLASH = 0x10000000, CONFIG_SIZE = 220;
+  var RP2350_ARM_S = 0xE48BFF59, RP2040 = 0xE48BFF56;
+  /* the boards: each has its own firmware build (both made by the GitHub workflow) and its own flash size, and the
+     settings go in the last 4 KB of it (config.h) */
+  var BOARDS = {
+    pico2w: { name: "Pico 2 W", fam: RP2350_ARM_S, flash: 4 * 1024 * 1024, fw: "npl_adapter.uf2", drive: "RP2350" },
+    picow:  { name: "Pico W", fam: RP2040, flash: 2 * 1024 * 1024, fw: "npl_adapter_picow.uf2", drive: "RPI-RP2" }
+  };
+  function configAddr(board) { return FLASH + (BOARDS[board] || BOARDS.pico2w).flash - 4096; }
+  var CONFIG_ADDR = configAddr("pico2w");
+  var WSEC = [["0", "Automatic (recommended)"], ["1", "WPA2 only"], ["2", "WPA3 only"]];   /* config.h WSEC_* */
   /* the Wi-Fi countries the adapter's driver knows (same codes as NPL_COUNTRY_CODES in adapter/pico/config.h);
      XX = worldwide. Written at byte 5 of the settings block. */
   var COUNTRIES = [["XX", "Other / worldwide"], ["GB", "United Kingdom"], ["US", "United States"], ["CA", "Canada"], ["AU", "Australia"],
@@ -343,11 +495,13 @@ var NPL = (function () {
     put(8, 33, c.ssid); put(41, 65, c.pass); put(106, 64, c.broker);
     v.setUint16(170, c.port || 1883, true);
     put(172, 9, c.id); put(181, 17, c.name);
-    var sum = 0; for (var i = 0; i < 200; i++) sum = (sum + b[i]) >>> 0;
-    v.setUint32(200, sum, true);
+    b[198] = c.wsec >= 0 && c.wsec <= 2 ? c.wsec | 0 : 0;
+    if (c.key) b.set(c.key.subarray(0, 16), 200);            /* the adapter key */
+    var sum = 0; for (var i = 0; i < 216; i++) sum = (sum + b[i]) >>> 0;
+    v.setUint32(216, sum, true);
     return b;
   }
-  var UF2_M0 = 0x0A324655, UF2_M1 = 0x9E5D5157, UF2_END = 0x0AB16F30, UF2_FAMILY = 0x2000, RP2350_ARM_S = 0xE48BFF59;
+  var UF2_M0 = 0x0A324655, UF2_M1 = 0x9E5D5157, UF2_END = 0x0AB16F30, UF2_FAMILY = 0x2000;
   function uf2Blocks(data) {
     if (data.length % 512) throw new Error("That isn't a UF2 file.");
     var out = [];
@@ -370,27 +524,47 @@ var NPL = (function () {
     });
     return out;
   }
-  function buildUf2(firmware, page) {
-    var blocks = uf2Blocks(firmware);
-    if (!blocks.some(function (b) { return (b.flags & UF2_FAMILY) && b.fam === RP2350_ARM_S; }))
-      throw new Error("That firmware isn't for the Pico 2 W. Use npl_adapter.uf2.");
-    var main = blocks.filter(function (b) { return b.fam === RP2350_ARM_S && !(b.addr >= CONFIG_ADDR && b.addr < CONFIG_ADDR + 4096); });
+  function buildUf2(firmware, page, board) {
+    var bd = BOARDS[board] || BOARDS.pico2w, fam = bd.fam, at = configAddr(board), blocks = uf2Blocks(firmware);
+    if (!blocks.some(function (b) { return (b.flags & UF2_FAMILY) && b.fam === fam; })) {
+      var other = fam === RP2040 ? BOARDS.pico2w : BOARDS.picow;
+      throw new Error(blocks.some(function (b) { return b.fam === other.fam; }) ?
+        "That firmware is for the " + other.name + ", not the " + bd.name + ". Use " + bd.fw + "." : "That firmware isn't for the " + bd.name + ". Use " + bd.fw + ".");
+    }
+    var main = blocks.filter(function (b) { return b.fam === fam && !(b.addr >= at && b.addr < at + 4096); });
     if (!main.length) throw new Error("That UF2 has no firmware in it.");
-    if (Math.max.apply(null, main.map(function (b) { return b.addr + b.size; })) > CONFIG_ADDR) throw new Error("That firmware is too big for the adapter.");
-    main.push({ flags: UF2_FAMILY, addr: CONFIG_ADDR, size: 256, no: 0, num: 0, fam: RP2350_ARM_S, data: page });
+    if (Math.max.apply(null, main.map(function (b) { return b.addr + b.size; })) > at) throw new Error("That firmware is too big for the adapter.");
+    main.push({ flags: UF2_FAMILY, addr: at, size: 256, no: 0, num: 0, fam: fam, data: page });
     main.forEach(function (b, i) { b.no = i; b.num = main.length; });
-    return uf2Pack(blocks.filter(function (b) { return b.fam !== RP2350_ARM_S; }).concat(main));
+    return uf2Pack(blocks.filter(function (b) { return b.fam !== fam; }).concat(main));
   }
 
-  /* ---- the lobby: who's here, challenges, pairing two adapters into a room ---- */
+  /* ---- the lobby: who's here, challenges, pairing two adapters into a room ----
+   * Secure pairing (all automatic): the challenge carries a commitment to the challenger's key, the answer
+   * carries the other player's key, then the challenger reveals its key. Each page works out the same room key
+   * (Keys.derive) and gives it to its own adapter in a control message sealed with that adapter's key; the
+   * adapter's answer on adapter/<id>/ack shows it took it. Anyone else on the server can send messages that
+   * claim to be from a player, but can't stop the real ones arriving: two different keys for one pairing mean
+   * someone is trying to sit in the middle, so the page cancels it ("tampered"). Each page also remembers the
+   * keys of the players it has paired with (o.pins) and says so if one changes.
+   * o: { WebSocket, url, uid, name, aid, akey (the adapter key, 16 bytes), ident ({pub, priv}: this browser's
+   *      key), pins ({get(uid), set(uid, pub)}), peer (a saved pairing), kind, onchange, onevent } */
   function Lobby(o) {
     this.o = o; this.WS = o.WebSocket; this.now = o.now || Date.now;
     this.uid = o.uid; this.name = o.name || "PLAYER"; this.aid = o.aid; this.kind = o.kind === "web" ? "web" : "md";
+    this.akey = o.akey || null; this.ident = o.ident || null;
+    this.pins = o.pins || { get: function () { return null; }, set: function () {} };
     this.players = new Map();      // uid -> { name, aid, busy, seen }
-    this.invitesIn = new Map();    // uid -> { name, aid, room }
+    this.invitesIn = new Map();    // uid -> { name, aid, room, c, bad }
     this.inviteOut = null;         // { to, name, room }
+    this.joining = null;           // we accepted: { peer, room, c, until } until the challenger's key comes
+    this.claim = null;             // the pairing under way or made: { uid, room, pk } (pk null until known)
     this.room = "";                // this adapter's room, as the server has it
-    this.peer = o.peer || null;    // { uid, name, aid }
+    this.rk = null;                // its room key
+    this.ctr = 0;                  // the control message we sent (or read back) last
+    this.peer = o.peer || null;    // { uid, name, aid, pk, code, checked }
+    this.sec = { adapter: false, keyChanged: false };   // adapter: our adapter confirmed the current room
+    this.lastAck = null;
     this.adapter = "unknown"; this.peerAdapter = "unknown";
     this.connected = false; this.onchange = o.onchange || function () {}; this.onevent = o.onevent || function () {};
     this.timers = [];
@@ -404,7 +578,7 @@ var NPL = (function () {
       self.connected = true; self.retry = 1000;
       m.subscribe(self.t("lobby/+"));
       m.subscribe(self.t("inbox/" + self.uid));
-      if (self.aid) { m.subscribe(self.t("adapter/" + self.aid + "/status")); m.subscribe(self.t("adapter/" + self.aid + "/room")); }
+      if (self.aid) ["status", "room", "ack"].forEach(function (k) { m.subscribe(self.t("adapter/" + self.aid + "/" + k)); });
       if (self.peer && self.peer.aid) m.subscribe(self.t("adapter/" + self.peer.aid + "/status"));
       self.announce();
       self.onchange();
@@ -429,20 +603,32 @@ var NPL = (function () {
   };
   Lobby.prototype.announce = function () {
     if (!this.m || !this.connected) return;
-    this.m.publish(this.t("lobby/" + this.uid), JSON.stringify({ v: 1, n: this.name, a: this.aid || "", b: this.room ? 1 : 0, k: this.kind, t: this.now() }), true);
+    this.m.publish(this.t("lobby/" + this.uid), JSON.stringify({ v: 2, n: this.name, a: this.aid || "", b: this.room ? 1 : 0, k: this.kind, t: this.now() }), true);
   };
   Lobby.prototype.prune = function () {
     var cut = this.now() - (this.o.staleMs || 95000), changed = false, self = this;
     this.players.forEach(function (p, uid) { if (p.seen < cut) { self.players.delete(uid); changed = true; } });
+    if (this.joining && this.now() > this.joining.until) { var j = this.joining; this.joining = null; this.onevent("failed", { uid: j.peer.uid, name: j.peer.name }); changed = true; }
     if (changed) this.onchange();
   };
   Lobby.prototype.send = function (uid, msg) { msg.f = this.uid; msg.n = this.name; msg.a = this.aid; this.m.publish(this.t("inbox/" + uid), JSON.stringify(msg), false); };
-  Lobby.prototype.setRoom = function (room) {
-    this.room = room;
-    if (this.aid) this.m.publish(this.t("adapter/" + this.aid + "/room"), room, true);   // "" clears it
+  /* tell our adapter its room and room key (sealed with its key); "" = unpaired */
+  Lobby.prototype.setRoom = function (room, rk) {
+    this.room = room; this.rk = room ? rk : null; this.sec.adapter = false;
+    if (this.aid && this.akey) {
+      this.ctr = nextCtr();
+      this.m.publish(this.t("adapter/" + this.aid + "/room"), Sec.ctlSeal(this.akey, this.aid, this.ctr, randBytes(8), room, rk), true);
+    }
     this.announce();
   };
+  Lobby.prototype.checkAck = function () {
+    var a = this.lastAck;
+    this.sec.adapter = !!(a && this.akey && this.ctr && same(a, Sec.ack(this.akey, this.aid, this.ctr, this.room)));
+  };
+  /* is the pairing secure? "secure", "securing" (our adapter hasn't confirmed yet) or "" (not paired) */
+  Lobby.prototype.security = function () { return !this.room ? "" : this.rk && this.sec.adapter ? "secure" : "securing"; };
   function clean(s, n) { return String(s == null ? "" : s).replace(/[\u0000-\u001f]/g, "").slice(0, n); }
+  function keyOk(pk) { return typeof pk === "string" && /^[A-Za-z0-9_-]{87}$/.test(pk); }   /* a P-256 public key, raw, base64url */
   Lobby.prototype.got = function (topic, p, retained) {
     var parts = topic.split("/"), text = dec.decode(p), msg = null;
     if (parts[2] === "lobby" && parts.length === 4) {
@@ -452,24 +638,46 @@ var NPL = (function () {
       try { msg = JSON.parse(text); } catch (e) { return; }
       if (!msg || typeof msg !== "object") return;
       if (typeof msg.t === "number" && msg.t < this.now() - 15 * 60000) return;   // left over long ago
-      this.players.set(uid, { name: clean(msg.n, 16) || "PLAYER", aid: /^[0-9a-f]{8}$/.test(msg.a) ? msg.a : "", busy: !!msg.b, kind: msg.k === "web" ? "web" : "md", seen: this.now() });
+      this.players.set(uid, { name: clean(msg.n, 16) || "PLAYER", aid: /^[0-9a-f]{8}$/.test(msg.a) ? msg.a : "", busy: !!msg.b,
+                              kind: msg.k === "web" ? "web" : "md", secure: msg.v >= 2, seen: this.now() });
       this.onchange();
     } else if (parts[2] === "inbox" && parts[3] === this.uid) {
       try { msg = JSON.parse(text); } catch (e) { return; }
       if (!msg || typeof msg.f !== "string") return;
       var from = clean(msg.f, 24), name = clean(msg.n, 16) || "PLAYER", aid = /^[0-9a-f]{8}$/.test(msg.a) ? msg.a : "", room = /^[A-Z0-9]{6,16}$/.test(msg.r) ? msg.r : "";
-      if (msg.k === "invite" && room) {
-        if (this.room) { this.send(from, { k: "decline", r: room, busy: 1 }); return; }
-        this.invitesIn.set(from, { name: name, aid: aid, room: room });
+      var c = /^[0-9a-f]{32}$/.test(msg.c) ? msg.c : "", pk = keyOk(msg.pk) ? msg.pk : "";
+      /* Someone else claiming to be the player we're pairing with: the real player's messages still arrive, and
+         they name another room or another key. Two of either for one pairing: cancel it. */
+      var cl = this.claim;
+      if (cl && from === cl.uid && (msg.k === "accept" || msg.k === "key") && (room !== cl.room || (pk && cl.pk && pk !== cl.pk))) {
+        this.tampered(); return;
+      }
+      if (msg.k === "accept" && this.inviteOut && this.inviteOut.to === from && room !== this.inviteOut.room) {
+        this.inviteOut = null; this.onevent("tampered", { uid: from, name: name }); this.onchange(); return;
+      }
+      if (msg.k === "invite" && room && c) {
+        if (this.joining && this.joining.peer.uid === from && (this.joining.room !== room || this.joining.c !== c)) { this.joinFail(true); return; }
+        if (this.room || this.joining) { this.send(from, { k: "decline", r: room, busy: 1 }); return; }
+        var had = this.invitesIn.get(from);
+        if (had && (had.room !== room || had.c !== c)) had.bad = true;      /* two different live challenges from one player */
+        else if (!had) this.invitesIn.set(from, { name: name, aid: aid, room: room, c: c, bad: false });
         this.onevent("invite", { uid: from, name: name });
-      } else if (msg.k === "accept" && this.inviteOut && this.inviteOut.to === from && this.inviteOut.room === room) {
+      } else if (msg.k === "accept" && pk && this.inviteOut && this.inviteOut.to === from && this.inviteOut.room === room) {
         this.inviteOut = null;
-        this.paired({ uid: from, name: name, aid: aid }, room);
+        this.claim = { uid: from, room: room, pk: pk };
+        this.send(from, { k: "key", r: room, pk: this.ident.pub });           /* reveal ours */
+        this.secure({ uid: from, name: name, aid: aid, pk: pk }, room);
+      } else if (msg.k === "key" && pk && this.joining && this.joining.peer.uid === from && this.joining.room === room) {
+        if (Keys.commit(pk) !== this.joining.c) { this.joinFail(true); return; }   /* not the key it committed to */
+        var j = this.joining; this.joining = null;
+        j.peer.pk = pk; this.claim.pk = pk;
+        this.secure(j.peer, room);
       } else if (msg.k === "decline" && this.inviteOut && this.inviteOut.to === from) {
         this.inviteOut = null;
         this.onevent("declined", { uid: from, name: name, busy: !!msg.busy });
       } else if (msg.k === "cancel") {
         this.invitesIn.delete(from);
+        if (this.joining && this.joining.peer.uid === from) { this.joining = null; this.claim = null; }
         this.onevent("cancelled", { uid: from, name: name });
       } else if (msg.k === "end" && this.peer && this.peer.uid === from) {
         this.unpair();
@@ -480,20 +688,27 @@ var NPL = (function () {
       var who = parts[3], what = parts[4];
       if (who === this.aid && what === "status") this.adapter = text === "1" ? "online" : text === "0" ? "offline" : "unknown";
       else if (this.peer && who === this.peer.aid && what === "status") this.peerAdapter = text === "1" ? "online" : text === "0" ? "offline" : "unknown";
-      else if (who === this.aid && what === "room") {
-        this.room = /^[A-Z0-9]{6,16}$/.test(text) ? text : "";
-        if (!this.room) this.peer = null;
+      else if (who === this.aid && what === "room") {       /* our own control message, read back (after a reload) */
+        var ctl = this.akey && p.length ? Sec.ctlOpen(this.akey, this.aid, p) : null;
+        if (ctl && ctl.ctr >= this.ctr) {
+          this.ctr = ctl.ctr; lastCtr = Math.max(lastCtr, ctl.ctr);
+          if (ctl.room && ctl.room !== this.room) this.pairedAt = this.now();
+          this.room = ctl.room; this.rk = ctl.rk;
+          if (!this.room) this.peer = null;
+          else if (this.peer && this.peer.pk && !this.claim) this.claim = { uid: this.peer.uid, room: this.room, pk: this.peer.pk };
+          this.checkAck();
+        } else if (!ctl && !this.ctr) { this.room = ""; this.rk = null; this.peer = null; }   /* none, or from an old page */
         this.announce();
-      }
+      } else if (who === this.aid && what === "ack") { this.lastAck = p.slice(); this.checkAck(); }
       this.onchange();
     }
   };
   Lobby.prototype.invite = function (uid) {
     var p = this.players.get(uid);
-    if (!p || this.room || !this.aid) return false;
+    if (!p || this.room || this.joining || !this.aid || !this.ident) return false;
     if (this.inviteOut) this.send(this.inviteOut.to, { k: "cancel" });
     this.inviteOut = { to: uid, name: p.name, room: newRoom() };
-    this.send(uid, { k: "invite", r: this.inviteOut.room });
+    this.send(uid, { k: "invite", r: this.inviteOut.room, c: Keys.commit(this.ident.pub) });
     this.onchange();
     return true;
   };
@@ -503,29 +718,58 @@ var NPL = (function () {
   };
   Lobby.prototype.accept = function (uid) {
     var inv = this.invitesIn.get(uid);
-    if (!inv || !this.aid) return false;
+    if (!inv || !this.aid || !this.ident) return false;
+    if (inv.bad) { this.invitesIn.delete(uid); this.onevent("tampered", { uid: uid, name: inv.name }); this.onchange(); return false; }
     this.invitesIn.clear();
     if (this.inviteOut) { this.send(this.inviteOut.to, { k: "cancel" }); this.inviteOut = null; }
-    this.send(uid, { k: "accept", r: inv.room });
-    this.paired({ uid: uid, name: inv.name, aid: inv.aid }, inv.room);
+    this.joining = { peer: { uid: uid, name: inv.name, aid: inv.aid }, room: inv.room, c: inv.c, until: this.now() + (this.o.joinMs || 20000) };
+    this.claim = { uid: uid, room: inv.room, pk: null };
+    this.send(uid, { k: "accept", r: inv.room, pk: this.ident.pub });
+    this.onchange();
     return true;
+  };
+  Lobby.prototype.joinFail = function (tampered) {
+    var j = this.joining; this.joining = null; this.claim = null;
+    if (j) this.send(j.peer.uid, { k: "cancel" });
+    this.onevent(tampered ? "tampered" : "failed", j ? { uid: j.peer.uid, name: j.peer.name } : { uid: "", name: "" });
+    this.onchange();
   };
   Lobby.prototype.decline = function (uid) {
     var inv = this.invitesIn.get(uid);
     if (!inv) return;
     this.invitesIn.delete(uid); this.send(uid, { k: "decline", r: inv.room }); this.onchange();
   };
-  Lobby.prototype.paired = function (peer, room) {
-    this.peer = peer; this.peerAdapter = "unknown";
+  /* both keys are known: work out the room key and the check code, then pair */
+  Lobby.prototype.secure = function (peer, room) {
+    var self = this, claim = this.claim;
+    Keys.derive(this.ident.priv, peer.pk, room).then(function (d) {
+      if (self.claim !== claim) return;                    /* cancelled meanwhile (tampered) */
+      var pinned = self.pins.get(peer.uid);
+      self.sec.keyChanged = !!(pinned && pinned !== peer.pk);
+      self.pins.set(peer.uid, peer.pk);
+      peer.code = d.code; peer.checked = false;
+      self.paired(peer, room, d.rk);
+    }, function () { self.onevent("failed", peer); self.onchange(); });
+  };
+  Lobby.prototype.paired = function (peer, room, rk) {
+    this.peer = peer; this.peerAdapter = "unknown"; this.pairedAt = this.now();
     if (peer.aid) this.m.subscribe(this.t("adapter/" + peer.aid + "/status"));
-    this.setRoom(room);
+    this.setRoom(room, rk);
     this.onevent("paired", peer);
+    this.onchange();
+  };
+  Lobby.prototype.tampered = function () {
+    var peer = this.peer || (this.claim ? { uid: this.claim.uid, name: (this.players.get(this.claim.uid) || {}).name || "" } : null);
+    if (peer) this.send(peer.uid, { k: "end", r: this.room || (this.claim && this.claim.room) || "" });
+    this.joining = null;
+    this.unpair();
+    this.onevent("tampered", peer || { uid: "", name: "" });
     this.onchange();
   };
   Lobby.prototype.unpair = function () {
     if (this.peer && this.peer.aid) this.m.unsubscribe(this.t("adapter/" + this.peer.aid + "/status"));
-    this.peer = null; this.peerAdapter = "unknown";
-    this.setRoom("");
+    this.peer = null; this.peerAdapter = "unknown"; this.sec.keyChanged = false; this.claim = null;
+    this.setRoom("", null);
   };
   Lobby.prototype.end = function () {
     if (this.peer) this.send(this.peer.uid, { k: "end", r: this.room });
@@ -534,14 +778,20 @@ var NPL = (function () {
   Lobby.prototype.rename = function (name) { this.name = clean(name, 16) || "PLAYER"; this.announce(); };
 
   /* ---- the browser's own link adapter: what the Pico does on the message server, for the emulator ----
-   * Same topics as the firmware (adapter/pico/main.c): status "1"/"0" (retained, last will), the room the
-   * lobby pairs it into (retained), and room/<room>/<id> both ways. The messages themselves are made and
-   * read by the adapter's C code inside the emulator (adapter/chan.c); here they are only carried. */
+   * Same topics and the same security as the firmware (adapter/pico/main.c, adapter/npl_sec.h): status "1"/"0"
+   * (retained, last will), the room the lobby pairs it into (retained, sealed with this adapter's key o.key),
+   * its answer on adapter/<id>/ack, and room/<room>/<id> both ways, every message signed with the room key.
+   * The messages themselves are made and read by the adapter's C code inside the emulator (adapter/chan.c);
+   * here they are only signed, checked and carried. */
   function VAdapter(o) {
-    this.o = o; this.id = o.id; this.room = ""; this.connected = false; this.stopped = false;
+    this.o = o; this.id = o.id; this.key = o.key; this.room = ""; this.rk = null; this.ctr = -1; this.connected = false; this.stopped = false;
+    this.dropped = 0;
     this.onroom = o.onroom || function () {}; this.onmsg = o.onmsg || function () {}; this.onchange = o.onchange || function () {};
   }
   VAdapter.prototype.t = function (k) { return PREFIX + k; };
+  VAdapter.prototype.ack = function () {
+    if (this.connected && this.ctr >= 0) this.m.publish(this.t("adapter/" + this.id + "/ack"), Sec.ack(this.key, this.id, this.ctr, this.room), true);
+  };
   VAdapter.prototype.start = function () {
     var self = this, m = this.m = new Mqtt(this.o.WebSocket);
     this.stopped = false;
@@ -550,6 +800,7 @@ var NPL = (function () {
       m.publish(self.t("adapter/" + self.id + "/status"), "1", true);
       m.subscribe(self.t("adapter/" + self.id + "/room"));
       if (self.room) m.subscribe(self.t("room/" + self.room + "/+"));
+      self.ack();
       self.onchange();
     };
     m.onclose = function () {
@@ -559,15 +810,20 @@ var NPL = (function () {
     m.onmessage = function (topic, p) {
       var parts = topic.split("/");
       if (parts[2] === "adapter" && parts[3] === self.id && parts[4] === "room") {
-        var text = dec.decode(p), room = /^[A-Z0-9]{6,16}$/.test(text) ? text : "";
-        if (room === self.room) return;
+        var ctl = p.length && self.key ? Sec.ctlOpen(self.key, self.id, p) : null;
+        if (!ctl || ctl.ctr < self.ctr) return;            /* not from our page, or older than the one we have */
+        self.ctr = ctl.ctr;
+        if (ctl.room === self.room && same(ctl.rk || new Uint8Array(0), self.rk || new Uint8Array(0))) { self.ack(); return; }
         if (self.room) m.unsubscribe(self.t("room/" + self.room + "/+"));
-        self.room = room;
-        if (room) m.subscribe(self.t("room/" + room + "/+"));
-        self.onroom(room);
+        self.room = ctl.room; self.rk = ctl.rk;
+        if (self.room) m.subscribe(self.t("room/" + self.room + "/+"));
+        self.ack();
+        self.onroom(self.room);
         self.onchange();
       } else if (parts[2] === "room" && parts[3] === self.room && parts.length === 5 && parts[4] !== self.id) {
-        if (/^[0-9a-f]{8}$/.test(parts[4])) self.onmsg(parts[4], p);
+        if (!/^[0-9a-f]{8}$/.test(parts[4])) return;
+        var msg = Sec.roomOpen(self.rk, parts[4], p);
+        if (msg) self.onmsg(parts[4], msg); else self.dropped++;
       }
     };
     m.connect(this.o.url, { clientId: "npl-" + this.id + "-" + rand(4, "0123456789abcdef"), keepalive: 30,
@@ -575,7 +831,7 @@ var NPL = (function () {
   };
   VAdapter.prototype.send = function (bytes) {           /* false: not in a room or not connected (the C side keeps it) */
     if (!this.connected || !this.room) return false;
-    this.m.publish(this.t("room/" + this.room + "/" + this.id), bytes, false);
+    this.m.publish(this.t("room/" + this.room + "/" + this.id), Sec.roomSign(this.rk, this.id, bytes), false);
     return true;
   };
   VAdapter.prototype.stop = function () {
@@ -656,6 +912,7 @@ var NPL = (function () {
 
   function Gift(o) {
     this.o = o; this.id = newAdapterId(); this.room = newRoom(); this.epoch = (Math.random() * 65534 + 1) | 0;
+    this.rk = randBytes(32);                         /* a room key of its own: the player's adapter gets it sealed (o.akey) */
     this.proto = new GiftProto(o.catalog, o.extra); this.onchange = o.onchange || function () {};
     this.connected = false; this.peer = null; this.peerEpoch = -1; this.heard = 0; this.linked = false;
     this.txBase = 0; this.txNext = 0; this.tx = {}; this.txProgress = 0; this.pending = [];
@@ -668,26 +925,32 @@ var NPL = (function () {
     m.onconnect = function () {
       self.connected = true;
       m.subscribe(self.t("room/" + self.room + "/+"));
-      m.publish(self.t("adapter/" + self.o.aid + "/room"), self.room, true);   /* the player's adapter joins us */
+      self.ctl(self.room);                                                     /* the player's adapter joins us */
       self.status(); self.onchange();
     };
     m.onclose = function () { self.connected = false; self.onchange(); };
     m.onmessage = function (topic, p) {
       var parts = topic.split("/");
-      if (parts[2] === "room" && parts[3] === self.room && parts.length === 5 && parts[4] !== self.id) self.chanIn(parts[4], p);
+      if (parts[2] === "room" && parts[3] === self.room && parts.length === 5 && parts[4] !== self.id) {
+        var msg = Sec.roomOpen(self.rk, parts[4], p);       /* only the adapter we gave the key to */
+        if (msg) self.chanIn(parts[4], msg);
+      }
     };
     m.connect(this.o.url, { clientId: "npg-" + this.id, keepalive: 30 });
     this.timer = setInterval(function () { self.tick(self.clock()); }, 50);
   };
+  Gift.prototype.ctl = function (room) {
+    if (this.o.akey) this.m.publish(this.t("adapter/" + this.o.aid + "/room"), Sec.ctlSeal(this.o.akey, this.o.aid, nextCtr(), randBytes(8), room, this.rk), true);
+  };
   Gift.prototype.stop = function () {
     clearInterval(this.timer);
-    if (this.m) { if (this.connected) this.m.publish(this.t("adapter/" + this.o.aid + "/room"), "", true); this.m.close(true); }
+    if (this.m) { if (this.connected) this.ctl(""); this.m.close(true); }
     this.connected = false;
   };
   Gift.prototype.raw = function (kind, body) {
     var m = new Uint8Array(4 + body.length);
     m[0] = 1; m[1] = this.epoch >> 8; m[2] = this.epoch & 255; m[3] = kind.charCodeAt(0); m.set(body, 4);
-    if (this.connected) this.m.publish(this.t("room/" + this.room + "/" + this.id), m, false);
+    if (this.connected) this.m.publish(this.t("room/" + this.room + "/" + this.id), Sec.roomSign(this.rk, this.id, m), false);
   };
   Gift.prototype.status = function () { this.raw("S", [0, 1]); this.lastS = this.clock(); };   /* a HOST console, there */
   Gift.prototype.sendR = function (seq) {
@@ -753,7 +1016,8 @@ var NPL = (function () {
 
   return { BROKERS: BROKERS, PREFIX: PREFIX, Mqtt: Mqtt, VAdapter: VAdapter, Gift: Gift, GiftProto: GiftProto, earned: earned, fletcher: fletcher, topicMatch: topicMatch, configBlock: configBlock, buildUf2: buildUf2, COUNTRIES: COUNTRIES,
            uf2Blocks: uf2Blocks, uf2Pack: uf2Pack, Lobby: Lobby, newAdapterId: newAdapterId, newRoom: newRoom, newUid: newUid,
-           CONFIG_ADDR: CONFIG_ADDR, RP2350_ARM_S: RP2350_ARM_S };
+           CONFIG_ADDR: CONFIG_ADDR, RP2350_ARM_S: RP2350_ARM_S, RP2040: RP2040, BOARDS: BOARDS, configAddr: configAddr, WSEC: WSEC, Sec: Sec, Keys: Keys, sha256: sha256, hmac: hmac, toHex: toHex, fromHex: fromHex,
+           randBytes: randBytes, nextCtr: nextCtr };
 })();
 if (typeof module !== "undefined") module.exports = NPL;
 </script>
@@ -767,11 +1031,38 @@ if (typeof module !== "undefined") module.exports = NPL;
   var uid = store.get("uid", "") || NPL.newUid(); store.set("uid", uid);
   var aid = store.get("aid", "") || NPL.newAdapterId(); store.set("aid", aid);
   var vaid = store.get("vaid", "") || NPL.newAdapterId(); store.set("vaid", vaid);      /* the browser's own adapter */
+  /* each adapter's key (16 bytes, hex in this browser's storage): goes into its file, seals its control messages */
+  function keyHex(id) {
+    var k = store.get("akey." + id, "");
+    if (!/^[0-9a-f]{32}$/.test(k)) { k = NPL.toHex(NPL.randBytes(16)); store.set("akey." + id, k); }
+    return k;
+  }
+  function keyOf(id) { return NPL.fromHex(keyHex(id)); }
+  function aidCode() { return aid + "-" + keyHex(aid); }
+  /* this browser's own key for pairing (ECDH), made once and kept; and the keys of players paired before */
+  var ident = null, identErr = "";
+  var identReady = !NPL.Keys.ok() ? Promise.resolve(null) : (function () {
+    var j = null; try { j = JSON.parse(store.get("ident", "null")); } catch (e) {}
+    return (j ? NPL.Keys.load(j).catch(function () { return NPL.Keys.make(); }) : NPL.Keys.make())
+      .then(function (k) { store.set("ident", JSON.stringify(k.jwk)); ident = k; return k; });
+  })().catch(function (e) { identErr = String(e && e.message || e); return null; });
+  var pins = { get: function (u) { return store.get("pin." + u, null); }, set: function (u, pk) { store.set("pin." + u, pk); } };
+  var board = NPL.BOARDS[store.get("board", "pico2w")] ? store.get("board", "pico2w") : "pico2w";
+  var wsec = /^[012]$/.test(store.get("wsec", "0")) ? +store.get("wsec", "0") : 0;
   var mode = store.get("playon", "md") === "web" ? "web" : "md";
   function lobbyAid() { return mode === "web" ? vaid : aid; }
   $("vaidText").textContent = vaid;
   var brokerKey = store.get("broker", "emqx"); if (!NPL.BROKERS[brokerKey]) brokerKey = "emqx";
-  $("fName").value = store.get("name", ""); $("fSsid").value = store.get("ssid", ""); $("fAid").value = aid; $("aidText").textContent = aid;
+  $("fName").value = store.get("name", ""); $("fSsid").value = store.get("ssid", ""); $("fAid").value = aidCode(); $("aidText").textContent = aid;
+  Object.keys(NPL.BOARDS).forEach(function (k) {
+    var o = document.createElement("option"); o.value = k; o.textContent = NPL.BOARDS[k].name + (k === "pico2w" ? " (recommended)" : ""); $("fBoard").appendChild(o);
+  });
+  function showBoard() { $("fBoard").value = board; $("driveName").textContent = NPL.BOARDS[board].drive; $("fwName").textContent = NPL.BOARDS[board].fw; }
+  showBoard();
+  $("fBoard").onchange = function () { board = $("fBoard").value; store.set("board", board); showBoard(); $("bWrite").hidden = true; built = null; };
+  NPL.WSEC.forEach(function (x) { var o = document.createElement("option"); o.value = x[0]; o.textContent = x[1]; $("fWsec").appendChild(o); });
+  $("fWsec").value = String(wsec);
+  $("fWsec").onchange = function () { wsec = +$("fWsec").value; store.set("wsec", String(wsec)); setupNote("Make the adapter file again and put it on the Pico for this to take effect."); };
   Object.keys(NPL.BROKERS).forEach(function (k) {
     var o = document.createElement("option"); o.value = k; o.textContent = NPL.BROKERS[k].name; $("fBroker").appendChild(o);
   });
@@ -792,9 +1083,9 @@ if (typeof module !== "undefined") module.exports = NPL;
     if (lobby) lobby.stop();
     savedPeer = null;
     try { savedPeer = JSON.parse(store.get(peerKey(), "null")); } catch (e) {}
-    lobby = new NPL.Lobby({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, uid: uid, name: playerName(), aid: lobbyAid(),
-                            kind: mode, peer: savedPeer, onchange: render, onevent: event });
-    lobby.start();
+    var mine = lobby = new NPL.Lobby({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, uid: uid, name: playerName(), aid: lobbyAid(),
+                            akey: keyOf(lobbyAid()), ident: ident, pins: pins, kind: mode, peer: savedPeer, onchange: render, onevent: event });
+    identReady.then(function (k) { if (lobby !== mine) return; mine.ident = k; mine.start(); render(); });
     render();
   }
   function setMode(m) {
@@ -811,11 +1102,11 @@ if (typeof module !== "undefined") module.exports = NPL;
   var built = null;
   function setupNote(t, err) { $("setupNote").textContent = t; $("setupNote").className = "note" + (err ? " err" : ""); }
   function firmware() {
-    var f = $("fFw").files && $("fFw").files[0];
+    var f = $("fFw").files && $("fFw").files[0], name = NPL.BOARDS[board].fw;
     if (f) return f.arrayBuffer().then(function (b) { return new Uint8Array(b); });
-    return fetch("npl_adapter.uf2").then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
+    return fetch(name).then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
       .then(function (b) { return new Uint8Array(b); },
-            function () { throw new Error("Couldn't load npl_adapter.uf2 next to this page. Choose it under More settings."); });
+            function () { throw new Error("Couldn't load " + name + " next to this page. Choose it under More settings."); });
   }
   $("bMake").onclick = function () {
     var ssid = $("fSsid").value.trim(), pass = $("fPass").value;
@@ -823,12 +1114,13 @@ if (typeof module !== "undefined") module.exports = NPL;
     if (pass && (pass.length < 8 || pass.length > 63)) { setupNote("Wi-Fi passwords are 8 to 63 characters.", true); $("fPass").focus(); return; }
     var b = NPL.BROKERS[brokerKey];
     firmware().then(function (fw) {
-      var page = NPL.configBlock({ ssid: ssid, pass: pass, broker: b.host, port: b.port, id: aid, name: playerName(), country: country });
-      built = NPL.buildUf2(fw, page);
+      var page = NPL.configBlock({ ssid: ssid, pass: pass, broker: b.host, port: b.port, id: aid, name: playerName(), country: country,
+                                   wsec: wsec, key: keyOf(aid) });
+      built = NPL.buildUf2(fw, page, board);
       var a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([built], { type: "application/octet-stream" }));
       a.download = "npl_adapter_" + aid + ".uf2"; document.body.appendChild(a); a.click(); a.remove();
-      setupNote("Saved npl_adapter_" + aid + ".uf2. Drag it onto the Pico's RP2350 drive.");
+      setupNote("Saved npl_adapter_" + aid + ".uf2. Drag it onto the Pico's " + NPL.BOARDS[board].drive + " drive. (It holds your Wi-Fi password and the adapter's key: don't share it.)");
       if (window.showDirectoryPicker) $("bWrite").hidden = false;
     }).catch(function (e) { setupNote(e.message || String(e), true); });
   };
@@ -842,11 +1134,16 @@ if (typeof module !== "undefined") module.exports = NPL;
   };
   $("fName").onchange = function () { store.set("name", playerName()); if (lobby) lobby.rename(playerName()); };
   $("fSsid").onchange = function () { store.set("ssid", $("fSsid").value.trim()); };
-  $("bNewAid").onclick = function () { $("fAid").value = NPL.newAdapterId(); $("fAid").onchange(); };
+  $("bNewAid").onclick = function () { var id = NPL.newAdapterId(); keyHex(id); $("fAid").value = id + "-" + keyHex(id); $("fAid").onchange(); };
   $("fAid").onchange = function () {
-    var v = $("fAid").value.trim().toLowerCase();
-    if (!/^[0-9a-f]{8}$/.test(v)) { setupNote("An adapter ID is 8 characters, 0-9 and a-f.", true); $("fAid").value = aid; return; }
-    aid = v; store.set("aid", aid); $("aidText").textContent = aid; setupNote(""); if (mode === "md") startLobby();
+    var v = $("fAid").value.trim().toLowerCase(), m = /^([0-9a-f]{8})(?:-([0-9a-f]{32}))?$/.exec(v);
+    if (!m) { setupNote("An adapter code is the 8-character ID, a dash, then the 32-character key (0-9 and a-f).", true); $("fAid").value = aidCode(); return; }
+    if (!m[2] && !/^[0-9a-f]{32}$/.test(store.get("akey." + m[1], ""))) {
+      setupNote("That's only the ID: copy the whole adapter code (with its key) from the computer you made the adapter's file on, or make a new file here.", true);
+      $("fAid").value = aidCode(); return;
+    }
+    aid = m[1]; if (m[2]) store.set("akey." + aid, m[2]);
+    store.set("aid", aid); $("fAid").value = aidCode(); $("aidText").textContent = aid; setupNote(""); if (mode === "md") startLobby();
   };
   $("fBroker").onchange = function () { brokerKey = $("fBroker").value; store.set("broker", brokerKey); startLobby(); Emu.adapterOff(); if (mode === "web") Emu.adapterOn();
     setupNote("Your adapter must use the same server: make and write its file again."); };
@@ -860,6 +1157,9 @@ if (typeof module !== "undefined") module.exports = NPL;
     if (kind === "ended") { flash = who.name + " ended the game."; store.set(peerKey(), "null"); savedPeer = null; }
     if (kind === "declined") flash = who.busy ? who.name + " is already in a game." : who.name + " said no this time.";
     if (kind === "cancelled") flash = who.name + " withdrew the challenge.";
+    if (kind === "tampered") { flash = "Pairing cancelled for safety: someone else on the message server tried to join in" + (who.name ? " as " + who.name : "") +
+      ". Nothing reached your adapter. Challenge again."; store.set(peerKey(), "null"); savedPeer = null; }
+    if (kind === "failed") flash = "The secure pairing with " + (who.name || "that player") + " didn't finish. Try the challenge again.";
     render();
   }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -875,18 +1175,48 @@ if (typeof module !== "undefined") module.exports = NPL;
       "Your adapter " + aid + " hasn't been seen yet. Set it up in step 1.";
     var panel = $("panel"); panel.textContent = "";
     var p = null;
+    if (!lobby.ident) {
+      p = el("div", "panel");
+      p.appendChild(el("p", "", NPL.Keys.ok() ? "Setting up this browser's pairing key..." + (identErr ? " It failed: " + identErr : "") :
+        "This page needs to be opened over https (or from localhost) to pair securely. Open it from its GitHub Pages address."));
+      panel.appendChild(p); return;
+    }
     if (lobby.room) {
       p = el("div", "panel cue-in");
       var peerName = lobby.peer ? lobby.peer.name : "your opponent";
       p.appendChild(el("h3", "", "Paired with " + peerName));
+      var sec = lobby.security(), waited = Date.now() - (lobby.pairedAt || Date.now());
+      if (sec !== "secure" && !render.again) render.again = setTimeout(function () { render.again = null; render(); }, 3000);
+      p.appendChild(el("div", "secure " + (sec === "secure" ? "ok" : "wait"), sec === "secure" ?
+        "\uD83D\uDD12 Pairing secure" + (lobby.peer && lobby.peer.checked ? " \u00B7 checked with " + peerName : "") :
+        waited > 12000 ? "Waiting for your adapter to confirm the secure pairing. If it was set up before secure pairing came in, make its file again (step 1)." :
+        "Securing the pairing..."));
+      if (lobby.sec.keyChanged) p.appendChild(el("div", "secure warn", "\u26A0 " + peerName + "'s pairing key has changed since your last game. " +
+        "That's normal if they've changed computer or browser; if not, check the code below with them."));
       p.appendChild(el("p", "", (mode === "web" ? "In the game below: Options > LINK PLAY. " : "On your Mega Drive: Options > LINK PLAY. ") +
         "One of you picks HOST, the other JOIN. " +
         (lobby.peer ? (lobby.peerAdapter === "online" ? peerName + " is online." : peerName + " isn't online yet.") : "")));
+      if (lobby.peer && lobby.peer.code) {
+        var v = el("details", "verify");
+        v.open = lobby.sec.keyChanged || render.verifyOpen === lobby.peer.uid;
+        v.ontoggle = function () { render.verifyOpen = v.open ? lobby.peer && lobby.peer.uid : null; };
+        v.appendChild(el("summary", "", "Verify with your opponent"));
+        v.appendChild(el("div", "", "Read this code out to " + peerName + " (voice chat, a message...). Their page shows the same code if nobody is in the middle."));
+        v.appendChild(el("div", "code", lobby.peer.code));
+        var va = el("div", "actions");
+        va.appendChild(btn("Yes, it matches", "plain small", function () { lobby.peer.checked = true; store.set(peerKey(), JSON.stringify(lobby.peer)); savedPeer = lobby.peer; render(); }));
+        va.appendChild(btn("No, it's different", "plain small", function () { lobby.tampered(); }));
+        v.appendChild(va); p.appendChild(v);
+      }
       var a = el("div", "actions"); a.appendChild(btn("End the pairing", "red", function () { lobby.end(); store.set(peerKey(), "null"); savedPeer = null; })); p.appendChild(a);
+    } else if (lobby.joining) {
+      p = el("div", "panel");
+      p.appendChild(el("h3", "", "Pairing securely with " + lobby.joining.peer.name + "..."));
     } else if (lobby.invitesIn.size) {
       lobby.invitesIn.forEach(function (inv, from) {
         p = el("div", "panel cue-in");
         p.appendChild(el("h3", "", inv.name + " wants a game"));
+        if (inv.bad) p.appendChild(el("div", "secure warn", "\u26A0 Two different challenges arrived in " + inv.name + "'s name: someone may be trying to interfere. Playing is refused; ask them to challenge again."));
         var a = el("div", "actions");
         a.appendChild(btn("Play " + inv.name, "", function () { lobby.accept(from); }));
         a.appendChild(btn("Not now", "plain", function () { lobby.decline(from); }));
@@ -911,12 +1241,13 @@ if (typeof module !== "undefined") module.exports = NPL;
     list.forEach(function (e, k) {
       var id = e[0], pl = e[1];
       var b = el("button", "ball"); b.type = "button";
-      var can = !lobby.room && !lobby.inviteOut && !pl.busy && pl.aid && lobby.aid;
+      var can = !lobby.room && !lobby.inviteOut && !lobby.joining && !pl.busy && pl.aid && lobby.aid && pl.secure;
       b.setAttribute("aria-disabled", can ? "false" : "true");
       var s = el("span", "sphere"); s.style.background = colourOf(id);
       s.appendChild(el("span", "disc", String((k % 15) + 1))); b.appendChild(s);
       b.appendChild(el("span", "who", pl.name));
-      b.appendChild(el("span", "what", (pl.kind === "web" ? "browser" : "Mega Drive") + ": " + (pl.busy ? "in a game" : !pl.aid ? "no adapter yet" : "challenge")));
+      b.appendChild(el("span", "what", (pl.kind === "web" ? "browser" : "Mega Drive") + ": " + (pl.busy ? "in a game" : !pl.aid ? "no adapter yet" :
+        !pl.secure ? "needs the new page (reload)" : "challenge")));
       b.setAttribute("aria-label", pl.name + (can ? ": challenge to a game" : pl.busy ? ": in a game" : ""));
       b.onclick = function () { if (can) lobby.invite(id); };
       balls.appendChild(b);
@@ -955,7 +1286,7 @@ if (typeof module !== "undefined") module.exports = NPL;
     if (lobby && lobby.room) { giftNote("End your pairing first (step 2): the adapter can only be in one place.", true); return; }
     if (!window.NPL_ITEMS) { giftNote("Couldn't load npl_items.js next to this page.", true); return; }
     giftStop();
-    gift = new NPL.Gift({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, aid: lobbyAid(), catalog: window.NPL_ITEMS,
+    gift = new NPL.Gift({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, aid: lobbyAid(), akey: keyOf(lobbyAid()), catalog: window.NPL_ITEMS,
                           extra: extraItems(), onchange: giftRender });
     gift.start();
     $("bGift").hidden = true; $("bGiftStop").hidden = false;
@@ -989,7 +1320,7 @@ if (typeof module !== "undefined") module.exports = NPL;
 
     function adapterOn() {
       if (vad) return;
-      vad = new NPL.VAdapter({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, id: vaid,
+      vad = new NPL.VAdapter({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, id: vaid, key: keyOf(vaid),
         onroom: function (room) { if (mod) mod._emu_room(room ? 1 : 0, epoch(), now()); },
         onmsg: function (sender, bytes) {
           if (!mod || bytes.length > 512) return;
