@@ -388,7 +388,7 @@ static void led_ext(uint32_t b)
     if (b > 1000) b = 1000;
     if (b == last) return;
     last = b;
-    pwm_set_gpio_level(PIN_LED, (uint16_t)(b * b * 65535u / 1000000u));
+    pwm_set_gpio_level(PIN_LED, (uint16_t)((uint64_t)b * b * 65535u / 1000000u));   /* 64-bit: b*b*65535 is past 32 bits */
 }
 static void led(bool on) { led_onboard(on); led_ext(on ? 1000 : 0); }   /* hard: both LEDs the same */
 
