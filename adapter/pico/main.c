@@ -42,6 +42,9 @@
 #include "../bridge.h"
 #include "../chan.h"
 #include "../npl_sec.h"
+#ifndef NPL_FW_BUILD
+#define NPL_FW_BUILD "local"              /* the workflow passes the commit it built */
+#endif
 
 #define PIN_D0     2                     /* GP2-GP5: D0-D3 */
 #define PIN_PEER   6                     /* the console's strobe (its TR, pin 9) */
@@ -392,13 +395,15 @@ static void led_ext(uint32_t b)
 }
 static void led(bool on) { led_onboard(on); led_ext(on ? 1000 : 0); }   /* hard: both LEDs the same */
 
-/* a smooth rise and fall over one period: 0 -> 1000 -> 0 (cosine-like, from a small table) */
+/* a smooth rise and fall over one period: 0 -> 1000 -> 0 (cosine-like: a table, joined up in straight lines
+   between its points, worked out every millisecond so there are no visible steps) */
 static uint32_t breath(uint32_t ms, uint32_t period)
 {
     static const uint16_t q[17] = { 0, 10, 38, 84, 146, 222, 309, 402, 500, 598, 691, 778, 854, 916, 962, 990, 1000 };
-    const uint32_t t = (ms % period) * 64 / period;    /* 0-63 */
-    const uint32_t u = t < 32 ? t : 63 - t;            /* 0-31-0 */
-    return q[u / 2] + (u & 1 ? (q[u / 2 + 1] - q[u / 2]) / 2 : 0);
+    const uint32_t t = (uint32_t)((uint64_t)(ms % period) * 2048 / period);   /* 0-2047 */
+    const uint32_t u = t < 1024 ? t : 2047 - t;        /* 0-1023-0 */
+    const uint32_t i = u >> 6, f = u & 63;             /* table point, and how far on to the next (of 64) */
+    return q[i] + ((uint32_t)(q[i + 1] - q[i]) * f >> 6);
 }
 /* soft pulses: n fades of len ms each, then the rest of the period dark */
 static uint32_t pulses(uint32_t ms, uint32_t period, uint32_t n, uint32_t len)
@@ -518,6 +523,11 @@ int main(void)
 {
     stdio_init_all();
     sleep_ms(1500);   /* gives Windows 1.5s to enumerate USB Serial (COMx) before Wi-Fi starts */
+#if PICO_RP2350
+    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico 2 W)\n", NPL_FW_BUILD);
+#else
+    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico W)\n", NPL_FW_BUILD);
+#endif
     /* the console lines first: inputs, output value 0, no pulls (the level shifter pulls them up) */
     const uint32_t all = (0x0Fu << PIN_D0) | (1u << PIN_PEER) | (1u << PIN_OURS);
     gpio_init_mask(all);

@@ -1104,7 +1104,7 @@ if (typeof module !== "undefined") module.exports = NPL;
   function firmware() {
     var f = $("fFw").files && $("fFw").files[0], name = NPL.BOARDS[board].fw;
     if (f) return f.arrayBuffer().then(function (b) { return new Uint8Array(b); });
-    return fetch(name).then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
+    return fetch(name, { cache: "no-cache" }).then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })   /* never an old copy */
       .then(function (b) { return new Uint8Array(b); },
             function () { throw new Error("Couldn't load " + name + " next to this page. Choose it under More settings."); });
   }

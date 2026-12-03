@@ -39,3 +39,6 @@ pico_enable_stdio_usb(npl_adapter 1)
 pico_enable_stdio_uart(npl_adapter 0)
 
 pico_add_extra_outputs(npl_adapter)
+
+set(NPL_FW_BUILD "local" CACHE STRING "Build name printed at power-on (the workflow passes the commit)")
+target_compile_definitions(npl_adapter PRIVATE NPL_FW_BUILD="${NPL_FW_BUILD}")

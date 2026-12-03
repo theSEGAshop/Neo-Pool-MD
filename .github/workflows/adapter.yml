@@ -44,9 +44,9 @@ jobs:
         run: |
           export PICO_SDK_PATH="$HOME/pico-sdk"
           grep -rhn "define CYW43_AUTH_" "$PICO_SDK_PATH/lib/cyw43-driver/src" || true   # WPA3 modes in this SDK's driver
-          cmake -S adapter/pico -B build -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release
+          cmake -S adapter/pico -B build -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DNPL_FW_BUILD="${GITHUB_SHA::7}"
           cmake --build build
-          cmake -S adapter/pico -B build-picow -G Ninja -DPICO_BOARD=pico_w -DCMAKE_BUILD_TYPE=Release
+          cmake -S adapter/pico -B build-picow -G Ninja -DPICO_BOARD=pico_w -DCMAKE_BUILD_TYPE=Release -DNPL_FW_BUILD="${GITHUB_SHA::7}"
           cmake --build build-picow
           cp build/npl_adapter.uf2 npl_adapter.uf2
           cp build-picow/npl_adapter.uf2 npl_adapter_picow.uf2
