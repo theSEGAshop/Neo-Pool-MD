@@ -633,7 +633,8 @@ If the game is quit before the break has been played:
 Building
 --------
 See build-notes/BUILD.md. In short: `tools/setup_toolchain.sh` once, then `tools/build.sh`.
-The ROM is out/rom.bin. Builds with SGDK v2.00 and GCC 14 (m68k-elf). On Windows, build.bat also pads
+The ROM is out/rom.bin. The real builds are made on Windows with SGDK 2.11 (April 2025) by build.bat;
+tools/setup_toolchain.sh sets up a Linux toolchain (SGDK v2.00, GCC 14 m68k-elf) for cloud work. build.bat also pads
 it to 3 MB (tools/neopool_pad_rom.py, needs Python): the flash cart keeps the game's saves working at that
 size. To pad a ROM by hand: python tools/neopool_pad_rom.py out/rom.bin --in-place (any ROM under 3 MB;
 --size for a smaller target; the header's ROM end and checksum are updated, the save settings untouched).
