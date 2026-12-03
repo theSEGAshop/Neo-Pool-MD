@@ -1,0 +1,101 @@
+# Builds the game ROM on a Windows machine with SGDK 2.11 (the same SGDK and the same build.bat as on the PC),
+# padded to 3 MB by build.bat (tools/neopool_pad_rom.py), on every change to the game:
+#   - the run's "neopool_rom" download holds neopool-md.bin, the 3 MB ROM for a flash cart
+#   - on main, adapter/web/neopool.bin is replaced with it when it changed, so the link page's emulator always
+#     runs the newest game, and the "Link adapter" workflow is started to put it on the site (a workflow's own
+#     commit doesn't start other workflows by itself).
+# Put the ROM from here on your flash cart too: then your console and browser players run the very same build
+# (LINK PLAY needs both sides on the same build).
+name: Game ROM
+
+on:
+  push:
+    branches: ['**']
+    # not adapter/web/**: the ROM this commits there mustn't start the workflow again
+    paths: ['src/**', 'inc/**', 'res/**', 'Makefile', 'build.bat', 'tools/neopool_pad_rom.py', '.github/workflows/rom.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write          # to start the "Link adapter" workflow after updating neopool.bin
+
+concurrency:
+  group: rom-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rom:
+    runs-on: windows-latest
+    env:
+      SGDK_URL: https://github.com/Stephane-D/SGDK/releases/download/v2.11/sgdk211.7z
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4          # SGDK's rescomp is Java
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5        # build.bat pads the ROM with tools/neopool_pad_rom.py
+        with:
+          python-version: '3.12'
+
+      - name: SGDK 2.11
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri $env:SGDK_URL -OutFile sgdk.7z
+          7z x sgdk.7z -oC:\sgdk -y | Out-Null
+          if (-not (Test-Path C:\sgdk\makefile.gen)) {
+            $inner = Get-ChildItem C:\sgdk -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'makefile.gen') } | Select-Object -First 1
+            if (-not $inner) { throw "makefile.gen not found in the SGDK download" }
+            "GDK=$($inner.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+            "GDK=C:\sgdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          Remove-Item sgdk.7z
+
+      - name: Build the ROM (build.bat, padded to 3 MB)
+        shell: cmd
+        run: |
+          echo SGDK at %GDK%
+          call build.bat
+          if errorlevel 1 exit /b 1
+
+      - name: Check it
+        shell: pwsh
+        run: |
+          $rom = Get-Item out\rom.bin
+          if ($rom.Length -ne 3145728) { throw "out\rom.bin is $($rom.Length) bytes, not 3 MB" }
+          $b = [IO.File]::ReadAllBytes($rom.FullName)
+          $sega = [Text.Encoding]::ASCII.GetString($b, 0x100, 4)
+          if ($sega -ne 'SEGA') { throw "no SEGA header at 0x100" }
+          Copy-Item out\rom.bin neopool-md.bin
+          $h = (Get-FileHash neopool-md.bin -Algorithm SHA256).Hash.Substring(0, 12)
+          "Built neopool-md.bin: $($rom.Length) bytes, SHA-256 $h..."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neopool_rom
+          path: neopool-md.bin
+
+      # On main, keep the link page's copy current (build.bat has already copied the padded ROM there)
+      - name: Keep adapter/web/neopool.bin current (main only)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          if git diff --quiet -- adapter/web/neopool.bin; then echo "neopool.bin unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add adapter/web/neopool.bin
+          git commit -m "game: rebuilt adapter/web/neopool.bin (SGDK 2.11, 3 MB) from ${GITHUB_SHA::7}"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "changed=1" >> "$GITHUB_OUTPUT"
+        id: keep
+
+      - name: Put it on the site (main only)
+        if: github.ref == 'refs/heads/main' && steps.keep.outputs.changed == '1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run adapter.yml --ref main
