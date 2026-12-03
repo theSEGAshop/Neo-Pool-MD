@@ -1173,13 +1173,13 @@ if (typeof module !== "undefined") module.exports = NPL;
       lobby.adapter === "online" ? "Your adapter " + aid + " is online." :
       lobby.adapter === "offline" ? "Your adapter " + aid + " is offline. Plug it in and give it a moment." :
       "Your adapter " + aid + " hasn't been seen yet. Set it up in step 1.";
-    var panel = $("panel"); panel.textContent = "";
+    var panel = $("panel"), shown = panel; panel = document.createElement("div");   /* built off-screen, swapped in only if it changed */
     var p = null;
     if (!lobby.ident) {
       p = el("div", "panel");
       p.appendChild(el("p", "", NPL.Keys.ok() ? "Setting up this browser's pairing key..." + (identErr ? " It failed: " + identErr : "") :
         "This page needs to be opened over https (or from localhost) to pair securely. Open it from its GitHub Pages address."));
-      panel.appendChild(p); return;
+      shown.textContent = ""; shown.appendChild(p); shown.dataset.key = ""; return;
     }
     if (lobby.room) {
       p = el("div", "panel cue-in");
@@ -1203,10 +1203,17 @@ if (typeof module !== "undefined") module.exports = NPL;
         v.appendChild(el("summary", "", "Verify with your opponent"));
         v.appendChild(el("div", "", "Read this code out to " + peerName + " (voice chat, a message...). Their page shows the same code if nobody is in the middle."));
         v.appendChild(el("div", "code", lobby.peer.code));
-        var va = el("div", "actions");
-        va.appendChild(btn("Yes, it matches", "plain small", function () { lobby.peer.checked = true; store.set(peerKey(), JSON.stringify(lobby.peer)); savedPeer = lobby.peer; render(); }));
-        va.appendChild(btn("No, it's different", "plain small", function () { lobby.tampered(); }));
-        v.appendChild(va); p.appendChild(v);
+        if (lobby.peer.checked) {
+          v.appendChild(el("div", "secure ok", "\u2713 Checked: your codes match, so nobody is in the middle of this pairing."));
+        } else {
+          var va = el("div", "actions");
+          va.appendChild(btn("Yes, it matches", "plain small", function () {
+            lobby.peer.checked = true; store.set(peerKey(), JSON.stringify(lobby.peer)); savedPeer = lobby.peer; render();
+          }));
+          va.appendChild(btn("No, it's different", "plain small", function () { lobby.tampered(); }));
+          v.appendChild(va);
+        }
+        p.appendChild(v);
       }
       var a = el("div", "actions"); a.appendChild(btn("End the pairing", "red", function () { lobby.end(); store.set(peerKey(), "null"); savedPeer = null; })); p.appendChild(a);
     } else if (lobby.joining) {
@@ -1230,6 +1237,11 @@ if (typeof module !== "undefined") module.exports = NPL;
     } else if (flash) { p = el("div", "panel"); p.appendChild(el("p", "", flash)); }
     if (p) panel.appendChild(p);
     flash = flash && !lobby.room && !lobby.inviteOut ? flash : "";
+    var key = panel.innerHTML;                          /* what it would show: redraw only if that changed, */
+    if (shown.dataset.key !== key) {                    /* so a click mid-redraw isn't lost and the slide-in doesn't replay */
+      shown.textContent = ""; while (panel.firstChild) shown.appendChild(panel.firstChild);
+      shown.dataset.key = key;
+    }
 
     var balls = $("balls"); balls.textContent = "";
     var list = Array.from(lobby.players.entries()).sort(function (x, y) { return x[1].name.localeCompare(y[1].name); });
