@@ -77,6 +77,20 @@ pin 6  TL  not connected (leave it unwired at both ends)
   the pad code at power-on sees an empty port.
 - Plug it into the console with the console switched off.
 
+## Updating the firmware
+
+Make a new adapter file in the page (the newest firmware goes into it), then put the Pico in its USB-drive
+mode (RP2350, or RPI-RP2 on a Pico W) and drag the file on. Any of these gets it there:
+
+- type `BOOTSEL` and Enter in a serial terminal on the Pico's COM port (115200; PuTTY, the Arduino IDE's
+  serial monitor...). The power-on line `FIRMWARE: ... build ...` says which firmware it has.
+- open the Pico's COM port at 1200 baud: `mode COM5: BAUD=1200` in a Command Prompt (the Pico's COM number
+  from Device Manager). Close any other program that has the port open first, or Windows refuses.
+- `picotool load -f npl_adapter_<id>.uf2` (Raspberry Pi's picotool): restarts it, copies the file and starts it
+- hold BOOTSEL while plugging it in.
+
+It's safe with the console on, but not in the middle of a LINK PLAY game (the link drops).
+
 ## LED
 
 The Pico's own LED blinks; the optional LED on GP8 shows the same states, but the good ones fade in and

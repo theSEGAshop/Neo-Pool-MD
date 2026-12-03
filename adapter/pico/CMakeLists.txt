@@ -28,6 +28,7 @@ add_executable(npl_adapter
 target_include_directories(npl_adapter PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/..)
 target_link_libraries(npl_adapter
     pico_stdlib
+    pico_bootrom
     pico_multicore
     hardware_pwm
     pico_cyw43_arch_lwip_poll

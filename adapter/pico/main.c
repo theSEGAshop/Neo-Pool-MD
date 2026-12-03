@@ -34,6 +34,7 @@
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
 #include "hardware/pwm.h"
+#include "pico/bootrom.h"
 #include "lwip/dns.h"
 #include "lwip/ip_addr.h"
 #include "lwip/apps/mqtt.h"
@@ -519,14 +520,35 @@ static const char *auth_name(uint32_t a)
     return a == CYW43_AUTH_WPA2_MIXED_PSK ? "WPA2" : a == CYW43_AUTH_WPA3_SAE_AES_PSK ? "WPA3" : "WPA2 or WPA3";
 }
 
+/* Typed on the USB serial port: "BOOTSEL" + Enter restarts the Pico as its USB drive, to put a new file on it
+   without holding the button (as do opening the port at 1200 baud, and picotool reboot -u). Anything else
+   typed is ignored. Checked between everything else, so it works in every stage. */
+static void usb_command(void)
+{
+    static char line[16]; static uint8_t n;
+    for (int k = 0; k < 16; k++) {
+        const int c = getchar_timeout_us(0);
+        if (c == PICO_ERROR_TIMEOUT) return;
+        if (c == '\r' || c == '\n') {
+            line[n] = 0; n = 0;
+            if (!strcmp(line, "BOOTSEL") || !strcmp(line, "bootsel")) {
+                printf("USB: restarting as the USB drive for an update (BOOTSEL)...\n");
+                sleep_ms(100);                         /* let that line reach the PC */
+                reset_usb_boot(0, 0);
+            }
+        } else if (n < sizeof line - 1) line[n++] = (char)c;
+        else n = 0;                                    /* too long: not a command */
+    }
+}
+
 int main(void)
 {
     stdio_init_all();
     sleep_ms(1500);   /* gives Windows 1.5s to enumerate USB Serial (COMx) before Wi-Fi starts */
 #if PICO_RP2350
-    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico 2 W)\n", NPL_FW_BUILD);
+    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico 2 W). To update: type BOOTSEL and Enter here.\n", NPL_FW_BUILD);
 #else
-    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico W)\n", NPL_FW_BUILD);
+    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico W). To update: type BOOTSEL and Enter here.\n", NPL_FW_BUILD);
 #endif
     /* the console lines first: inputs, output value 0, no pulls (the level shifter pulls them up) */
     const uint32_t all = (0x0Fu << PIN_D0) | (1u << PIN_PEER) | (1u << PIN_OURS);
@@ -548,7 +570,7 @@ int main(void)
     if (cyw43_arch_init_with_country(country)) { printf("CYW43 INIT FAILED\n"); for (;;) tight_loop_contents(); }
     if (!have_cfg) {                                /* no settings: fast flicker, the console side still idles */
         printf("NO SETTINGS at flash+0x%x (magic %08lx): make the .uf2 with the browser page\n", CONFIG_OFFSET, (unsigned long)cfg->magic);
-        for (;;) { led((to_ms_since_boot(get_absolute_time()) / 60) & 1); sleep_ms(10); }
+        for (;;) { led((to_ms_since_boot(get_absolute_time()) / 60) & 1); usb_command(); sleep_ms(10); }
     }
     snprintf(client_id, sizeof client_id, "npl-%s-%04x", cfg->id, (unsigned)(time_us_32() & 0xFFFF));
     snprintf(t_status, sizeof t_status, PREFIX "adapter/%s/status", cfg->id);
@@ -604,6 +626,7 @@ int main(void)
             while (ring_get(&to_net, f) >= 0) {}       /* nowhere to send them */
         }
         led_frame(wifi);
+        usb_command();
         if (mq_st == MQ_UP && room_live) link_log();
         sleep_ms(1);
     }
