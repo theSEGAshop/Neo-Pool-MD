@@ -861,13 +861,28 @@ static void eval_threeball(game_t *g, table_t *t, const shot_t *s)
     g->last_flags |= GL_INNING;
     int n = game_seats(g);
     if (popc(g->done_mask) >= n) {
-        int best = 0;
-        for (int seat = 1; seat < n; seat++) if (g->score[seat] < g->score[best]) best = seat;
-        end_game(g, best, GE_STROKES);
+        /* everyone still in has played: the fewest strokes wins. A tie is not the first seat's (the host's):
+           the tied players play off - another rack each from 0 strokes, the rest are out (out_mask) - until one
+           has fewer. GL_INNING + GL_OUT marks the start of a play-off for the message. */
+        int best = -1;
+        for (int seat = 0; seat < n; seat++)
+            if (!(g->out_mask & (1u << seat)) && (best < 0 || g->score[seat] < g->score[best])) best = seat;
+        uint8_t tied = 0;
+        for (int seat = 0; seat < n; seat++)
+            if (!(g->out_mask & (1u << seat)) && g->score[seat] == g->score[best]) tied |= (uint8_t)(1u << seat);
+        if (popc(tied) <= 1) { end_game(g, best, GE_STROKES); return; }
+        g->out_mask |= (uint8_t)~tied & (uint8_t)((1u << n) - 1);
+        g->done_mask = g->out_mask;
+        for (int seat = 0; seat < n; seat++) if (tied & (1u << seat)) g->score[seat] = 0;
+        g->last_flags |= GL_OUT;
+        layout(g, t);
+        g->current = (int8_t)best;                   /* the first tied seat breaks the play-off */
         return;
     }
     layout(g, t);
-    g->current = (int8_t)((me + 1) % n);
+    int next = (me + 1) % n;
+    while (g->done_mask & (1u << next)) next = (next + 1) % n;
+    g->current = (int8_t)next;
 }
 
 static void eval_practice(game_t *g, table_t *t, const shot_t *s)
@@ -1088,6 +1103,7 @@ void game_shot_message(const game_t *g, const char *const names[], char *buf, in
     if (g->choose_seat >= 0 && g->phase != PHASE_FRAME_OVER) { mini_snprintf(buf, n, " %s POTTED - CHOOSE YOUR GROUP", shooter); return; }
     if (g->decide) { mini_snprintf(buf, n, (fl & GL_PUSH) ? " PUSH-OUT - %s: PLAY OR PASS?" : " BALL NOT CALLED - %s: PLAY OR PASS?", who); return; }
     if (g->last_foul == FOUL_BAD_BREAK && (fl & GL_RERACK)) { mini_snprintf(buf, n, " ILLEGAL BREAK - RE-RACK, %s BREAKS", who); return; }
+    if ((fl & GL_INNING) && (fl & GL_OUT)) { mini_snprintf(buf, n, " A TIE - PLAY-OFF, %s TO BREAK", who); return; }
     if (fl & GL_INNING) { mini_snprintf(buf, n, " %s: %d STROKES - %s TO BREAK", shooter, g->score[g->last_shooter], who); return; }
     if (fl & GL_OUT) {
         if (g->cfg.mode == GM_KILLER) { mini_snprintf(buf, n, " %s IS OUT! - %s TO PLAY", shooter, who); return; }
@@ -1141,7 +1157,8 @@ void game_seat_info(const game_t *g, const table_t *t, int seat, char *buf, int 
         else mini_snprintf(buf, n, "L%d", g->score[seat]);
         return;
     case GM_THREEBALL:
-        mini_snprintf(buf, n, "%d%s", g->score[seat], (g->done_mask & (1u << seat)) ? "*" : "");
+        if (g->out_mask & (1u << seat)) mini_snprintf(buf, n, "OUT");      /* lost the tie's play-off draw */
+        else mini_snprintf(buf, n, "%d%s", g->score[seat], (g->done_mask & (1u << seat)) ? "*" : "");
         return;
     case GM_PRACTICE:
         mini_snprintf(buf, n, "SHOTS %d", g->score[0]);

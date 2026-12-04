@@ -1234,23 +1234,35 @@ static void draw_hud(void)
 }
 
 /* message describing the shot that just finished (from the rules engine's results), and the stats */
+/* LINK PLAY: the end-of-game message (the winner) waits until both consoles agree on the result, like the
+ * A/C prompt; net_play_frame shows it (and plays the win sound) then */
+static char held_msg[41];
+static bool msg_held;
+
 static void shot_message(void)
 {
     char buf[41];
     game_shot_message(&game, names, buf, sizeof(buf));
+    if (netplay && game_phase(&game) == PHASE_FRAME_OVER && !over_agreed()) {
+        memcpy(held_msg, buf, sizeof held_msg);
+        msg_held = TRUE;
+        set_msg("");
+        return;
+    }
     if (game_phase(&game) == PHASE_FRAME_OVER) sfx_win();
     else if (game.last_foul || (game.last_flags & GL_LIFE)) sfx_foul();
     set_msg(buf);
 }
 
+/* The statistics are kept in memory during a game and written once, at its end: when the next game starts
+ * (act_next: A, the all-CPU auto-next, or the host's NEXT on the link), when the game is left for the title
+ * (back_to_title: C, a pause-menu quit, A after the link closed) and between demo games. Every profile in the
+ * game is in the one save record, so that is one write however many there are. A console switched off
+ * mid-game loses that game (as the settings changed in its pause menu, which go with the same write). */
 static void stats_after_shot(void)
 {
     stats_shot(&save, &sctx, &game);
-    if (game_phase(&game) == PHASE_FRAME_OVER) {
-        stats_game_end(&save, &sctx, &game);
-        save_write(&save);
-    } else if (!demo && game.last_shooter < GM_MAX_PLAYERS && sctx.profile[(u8)game.last_shooter] >= 0)
-        save_write(&save);              /* a profile's shot: kept even if the console is switched off mid-game */
+    if (game_phase(&game) == PHASE_FRAME_OVER) stats_game_end(&save, &sctx, &game);
 }
 
 /* ------------------------------------------------------------------ graphics init */
@@ -1473,6 +1485,7 @@ static void set_names(void)
 
 static void new_frame(void)
 {
+    msg_held = FALSE;
     game_new_frame(&game, &table, breaker);
     int8_t sp[GM_MAX_PLAYERS];
     for (int i = 0; i < GM_MAX_PLAYERS; i++) sp[i] = seat_save(i);
@@ -1576,6 +1589,7 @@ static void demo_begin(void)
 static void demo_end(void)
 {
     demo_forget();
+    if (game_phase(&game) == PHASE_FRAME_OVER) save_write(&save);   /* a finished demo game's statistics */
     demo = FALSE;
     paused = FALSE; start_held = 0;
     app = APP_SETUP;
@@ -1590,7 +1604,7 @@ static void demo_end(void)
 static void demo_tick(void)
 {
     if (game_phase(&game) == PHASE_FRAME_OVER) {
-        if (++demo_wait >= demo_secs(DEMO_RESULT_SECONDS)) demo_next();
+        if (++demo_wait >= demo_secs(DEMO_RESULT_SECONDS)) { save_write(&save); demo_next(); }   /* its stats */
     } else if (++demo_frames >= demo_secs(DEMO_GAME_MAX_SECONDS)) {
         demo_forget();
         demo_next();
@@ -1679,6 +1693,7 @@ static void act_choose(u8 grp)
 
 static void act_next(void)
 {
+    save_write(&save);                                 /* the game just finished (see stats_after_shot) */
     breaker = (u8)((breaker + 1) % game_seats(&game));   /* players take turns to break */
     new_frame();
     net_send(NA_NEXT, -1, -1, 0, 0, 0, 0, 0, 0);
@@ -2012,7 +2027,7 @@ static void pm_open(void) { pm_page = PM_MUSIC; pm_row = 0; pm_dirty = FALSE; pm
 
 static void pm_leave(void)                         /* back to the pause menu */
 {
-    if (pm_dirty) { save_write(&save); pm_dirty = FALSE; }
+    pm_dirty = FALSE;                                  /* saved with the game, at its end (stats_after_shot) */
     pm_page = PM_NONE;
     pm_restore();
 }
@@ -2474,6 +2489,7 @@ static void app_init(void)
 static void net_play_frame(void)
 {
     net_frame(&md_net);
+    if (msg_held && over_agreed()) { msg_held = FALSE; set_msg(held_msg); sfx_win(); }   /* both agree: the result */
     /* The other console left after the game had finished there (its player went to the title from the end of
        the game), while this one is still playing out the last shot or about to apply it: carry on here until
        the game ends too, so the result counts on both, then say they left. The link may drop in the meantime

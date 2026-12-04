@@ -278,6 +278,25 @@ static void test_threeball_practice(void)
     game_place_cue(&G, &T, T.balls[0].x, T.balls[0].y);
     shot(-1, false); hit(1); pot(1); pot(2); pot(3); done();
     CHECK(G.winner == 1 && G.end_reason == GE_STROKES, "3B fewest strokes wins");
+    /* a tie is played off, not given to seat 0 (the host on the link) */
+    game_config_default(&c, GM_THREEBALL); c.players = 3; setup_cfg(&c);
+    shot(-1, false); hit(1); pot(1); pot(2); pot(3); done();                     /* seat 0: 1 stroke */
+    game_place_cue(&G, &T, T.balls[0].x, T.balls[0].y);
+    shot(-1, false); hit(1); pot(1); done();                                     /* seat 1: 2 strokes */
+    shot(-1, false); hit(2); pot(2); pot(3); done();
+    CHECK(G.current == 2, "3B tie test: third player up");
+    game_place_cue(&G, &T, T.balls[0].x, T.balls[0].y);
+    shot(-1, false); hit(1); pot(1); pot(2); pot(3); done();                     /* seat 2: 1 stroke - tie */
+    CHECK(G.winner < 0 && G.phase != PHASE_FRAME_OVER, "3B tie: no winner yet");
+    CHECK((G.last_flags & GL_INNING) && (G.last_flags & GL_OUT) && G.out_mask == 2 && G.current == 0 &&
+          G.score[0] == 0 && G.score[2] == 0, "3B tie: play-off between the tied two, seat 1 out");
+    game_place_cue(&G, &T, T.balls[0].x, T.balls[0].y);
+    shot(-1, false); hit(1); pot(1); done();                                     /* play-off: seat 0 takes 2 */
+    shot(-1, false); hit(2); pot(2); pot(3); done();
+    CHECK(G.current == 2, "3B play-off: skips the player who is out");
+    game_place_cue(&G, &T, T.balls[0].x, T.balls[0].y);
+    shot(-1, false); hit(1); pot(1); pot(2); pot(3); done();                     /* seat 2 takes 1 */
+    CHECK(G.winner == 2 && G.end_reason == GE_STROKES, "3B play-off: fewer strokes wins, not the first seat");
     setup(GM_PRACTICE);
     shot(-1, false); hit(1); pot(0); done();
     CHECK(G.phase == PHASE_PLACE_CUE && G.place_anywhere && G.current == 0, "PR scratch: ball in hand anywhere");
