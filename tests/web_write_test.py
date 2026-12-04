@@ -36,7 +36,7 @@ FAKES = r"""
   }
   const serial = new EventTarget();
   serial.getPorts = () => Promise.resolve([]);
-  serial.requestPort = (o) => { log.push("requestPort " + JSON.stringify(o)); return pico.mode === "cancel" ?
+  serial.requestPort = (o) => { log.push("requestPort " + JSON.stringify(o)); log.push("note: " + document.getElementById("setupNote").textContent); return pico.mode === "cancel" ?
     Promise.reject(new DOMException("No port selected by the user.", "NotFoundError")) : Promise.resolve(new Port()); };
   Object.defineProperty(navigator, "serial", { value: serial });
   window.showDirectoryPicker = () => { log.push("drive picker"); return Promise.resolve({
@@ -84,6 +84,7 @@ async def main():
         l = await log()
         check(any(x.startswith("requestPort") and "11914" in x for x in l), "it asks for a Raspberry Pi port (USB vendor 0x2E8A)")
         check("open 1200" in l and not any(x.startswith("typed") for x in l), "it restarts the Pico with the 1200-baud open, nothing typed")
+        check(any(x.startswith("note: ") and "File Explorer window: minimise it" in x for x in l), "before the restart, it warns that Windows may open the drive and to minimise it")
         check("restarted as the RP2350 drive" in await note(), "it says the Pico restarted and to choose the drive")
         await pg.click("#bWrite")
         await pg.wait_for_function("window.__pico.written !== null")

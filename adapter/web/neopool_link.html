@@ -179,7 +179,7 @@ footer a { color: var(--chalk); }
       <div class="note" id="setupNote" role="status"></div>
       <details>
         <summary>How to put it on the adapter</summary>
-        <p><b>In Chrome or Edge:</b> plug the Pico into this PC with a USB lead and press "Write it to the Pico". If it already has the adapter firmware, the page restarts it as a USB drive by itself (choose its port the first time); then press the button again and choose the drive (named <b id="driveName">RP2350</b>). A brand-new Pico: hold its BOOTSEL button while you plug it in, then press the button and choose the drive.</p>
+        <p><b>In Chrome or Edge:</b> plug the Pico into this PC with a USB lead and press "Write it to the Pico". If it already has the adapter firmware, the page restarts it as a USB drive by itself (choose its port the first time); then press the button again and choose the drive (named <b id="driveName">RP2350</b>). If Windows opens the drive in a File Explorer window, minimise it and come back here. A brand-new Pico: hold its BOOTSEL button while you plug it in, then press the button and choose the drive.</p>
         <p><b>Any browser:</b> hold the Pico's BOOTSEL button while you plug it in, and drag the file onto the drive it opens as. The Pico restarts by itself with the new file.</p>
         <p>Its light then shows how it's doing: a blink every 2 seconds means it's ready, and you can pair it here.</p>
         <p>Made your adapter file before secure pairing came in? Make it again and put it on the Pico: older files can't take part (the light flickers fast).</p>
@@ -1198,10 +1198,12 @@ if (typeof module !== "undefined") module.exports = NPL;
     if (lobby && lobby.room) { setupNote("End the pairing first (step 2): restarting the adapter would cut off a game.", true); return; }
     if (!navigator.serial) {
       writeStage = "drive"; writeLabel();
-      setupNote("Hold the Pico's BOOTSEL button while you plug it in, then press the button again and choose the " + drive + " drive.");
+      setupNote("Hold the Pico's BOOTSEL button while you plug it in, then press the button again and choose the " + drive + " drive. " +
+                "Windows may open the drive in a File Explorer window: minimise it and come back here.");
       return;
     }
-    setupNote("Choose your Pico's port (the page remembers it). Cancel if the Pico is new or already shows as the " + drive + " drive.");
+    setupNote("Choose your Pico's port (the page remembers it). Cancel if the Pico is new or already shows as the " + drive + " drive. " +
+              "When the Pico restarts, Windows may open its drive in a File Explorer window: minimise it and come back here to press the button again.");
     restartPico().then(function (ok) {
       writeStage = "drive"; writeLabel();
       setupNote(ok ? "The Pico has restarted as the " + drive + " drive. Press the button again and choose that drive." :
