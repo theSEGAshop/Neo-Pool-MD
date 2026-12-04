@@ -46,10 +46,36 @@ void link_md_close(void)
 
 bool link_md_active(void) { return active; }
 
+/* The link gets the rest of the frame: from the end of the frame's work to the next vblank, which is where
+ * SYS_doVBlankProcess picks up. If the work finished inside the vblank that started this frame (a light screen
+ * like the LINK PLAY lobby; a 50 Hz console's vblank is 89 lines, 5.7 ms, against 38 lines on 60 Hz), the link
+ * gets that vblank too and then the whole display - before this, it got nothing on such frames and two PAL
+ * consoles never connected. vtimer counts vblanks (SGDK's vint): one more than at our last return means this
+ * is the frame right after it; more than that, the frame's work ran past a vblank, so we're in a later one
+ * and simply carry on to the next vblank as before (no frame is dropped for the link). */
+static u32 idle_vt;
+static bool idle_vt_ok;
+
+/* Every frame the link also gets at least LINK_MIN_POLLS polls (about 1.5 ms), whatever the time: when a
+ * frame's work runs late (a shot's physics) it can end inside a later vblank, where the loops above give the
+ * link nothing - on 50 Hz, whose vblank is more than twice as long, that happened on frame after frame of a
+ * shot, nothing crossed the cable for LINK_TIMEOUT frames and the link dropped. With the minimum each side
+ * answers the other at least once a frame, so a slow shot slows the link down instead of cutting it. */
+#define LINK_MIN_POLLS 160
+
 void link_md_idle(void)
 {
-    if (!active) return;
-    while (!(VDP_STATUS & 8)) link_service(&md_link, 8);   /* bit 3: in vblank */
+    if (!active) { idle_vt_ok = FALSE; return; }
+    if (!SYS_isPAL()) {                                     /* 60 Hz (NTSC): exactly as it has always been */
+        while (!(VDP_STATUS & 8)) link_service(&md_link, 8);   /* bit 3: in vblank */
+        return;
+    }
+    u16 polls = 0;
+    if (idle_vt_ok && vtimer == idle_vt + 1)
+        while (VDP_STATUS & 8) { link_service(&md_link, 8); polls += 8; }   /* still in this frame's own vblank */
+    while (!(VDP_STATUS & 8)) { link_service(&md_link, 8); if (polls < LINK_MIN_POLLS) polls += 8; }  /* bit 3: vblank */
+    if (polls < LINK_MIN_POLLS) link_service(&md_link, (u16)(LINK_MIN_POLLS - polls));
+    idle_vt = vtimer; idle_vt_ok = TRUE;
 }
 
 uint8_t link_md_lines(void) { return md_read(0); }
