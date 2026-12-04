@@ -707,6 +707,15 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-04 (evening) - V0.9.1
+- Splash: "Studi" and the last s respaced so the 8-ball has the same gap each side; the shine that crosses
+  the name now lights only the letters, not the cloth (drawn each frame from a letter mask).
+- FREE SHOT (English 8-ball, TWO SHOTS: the first of the two shots after a foul) shows on the prompt row
+  while aiming, in the foul message and for whoever is watching (the other console, a CPU's turn).
+- Title: PAL / NTSC bottom left and the version (src/version.h) bottom right.
+- SAVING... shows for about a second after every save: the message row's right end in a game, the bottom
+  row's left corner on the menus.
+
 2026-12-04 - back under 2 MB, padded to 2 MB
 - 12 songs and the quiet sound-effect copies taken out (the game is 1.88 MB); MUSIC and SOUND EFFECTS are
   ON / OFF in the Music options and the pause menu. The ROM is now padded to 2 MB, not 3 MB, so the save

@@ -27,6 +27,7 @@ VDPSprite vdpSpriteCache[80];
 const u16 palette_black[64];
 u8 PAL_setColors(u16 i, const u16 *p, u16 n, TransferMethod t) { (void)i; (void)p; (void)n; (void)t; return 1; }
 void SYS_die(char *e) { printf("SYS_die %s\n", e); }
+u16 SYS_isPAL(void) { return 0; }   /* the title shows NTSC / PAL in its bottom row */
 void VDP_clearPlane(VDPPlane p, u8 w) { (void)p; (void)w; }
 u8 VDP_loadTileData(const u32 *d, u16 i, u16 n, TransferMethod t) { (void)d; (void)i; (void)n; (void)t; return 1; }
 void VDP_resetSprites(void) {}

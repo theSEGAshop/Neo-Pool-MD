@@ -36,8 +36,8 @@ stats_test: stats_test.c ../src/stats.c $(CORE) ../src/*.h
 	$(CC) $(CFLAGS) -Wextra -I../src -o $@ stats_test.c ../src/stats.c $(CORE)
 stats: stats_test
 	./stats_test
-title_test: title/title_test.c ../src/title.c ../src/stats.c $(CORE) ../src/*.h
-	$(CC) -std=gnu11 -w -fno-stack-protector -I../inc/host -I../src -o $@ title/title_test.c ../src/stats.c $(CORE)
+title_test: title/title_test.c ../src/title.c ../src/stats.c ../src/items.c $(CORE) ../src/*.h
+	$(CC) -std=gnu11 -w -fno-stack-protector -I../inc/host -I../src -o $@ title/title_test.c ../src/stats.c ../src/items.c $(CORE)
 title: title_test
 	./title_test
 MUSASHI ?= /workspace/toolchains/src/Musashi

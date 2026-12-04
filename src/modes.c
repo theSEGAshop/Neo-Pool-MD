@@ -285,6 +285,11 @@ bool game_needs_call(const game_t *g)
     return (g->cfg.mode == GM_TEN || g->cfg.mode == GM_STRAIGHT);
 }
 
+bool game_free_shot(const game_t *g)
+{
+    return game_is_english(g) && g->eng.phase != PHASE_FRAME_OVER && g->eng.shots_left > 1;
+}
+
 bool game_push_available(const game_t *g)
 {
     return !game_is_english(g) && g->push_ok && g->phase == PHASE_AIM && !g->decide;
@@ -1070,7 +1075,7 @@ void game_shot_message(const game_t *g, const char *const names[], char *buf, in
             const uint8_t f = m->last_foul;
             const char *what = (f & FOUL_SCRATCH) ? "IN-OFF" : (f & FOUL_NO_CONTACT) ? "NO CONTACT" :
                                (f & FOUL_WRONG_FIRST) ? "WRONG BALL FIRST" : "BAD BREAK";
-            if (m->shots_left > 1) mini_snprintf(buf, n, " FOUL: %s - %s %d SHOTS", what, who, m->shots_left);
+            if (m->shots_left > 1) mini_snprintf(buf, n, " FOUL: %s - %s: FREE SHOT", what, who);
             else mini_snprintf(buf, n, " FOUL: %s - %s TO PLAY", what, who);
             return;
         }

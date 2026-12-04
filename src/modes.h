@@ -118,6 +118,9 @@ bool game_place_anywhere(const game_t *g);
  * push-out (only when game_push_available) */
 bool game_needs_call(const game_t *g);
 bool game_push_available(const game_t *g);
+/* the shot about to be played is a free shot: the first of the two shots owed after the other player's foul
+ * (English 8-ball with TWO SHOTS; the only mode with owed shots) */
+bool game_free_shot(const game_t *g);
 bool game_take_shot(game_t *g, table_t *t, fx dx, fx dy, fx power, fx side, fx top, int called, bool push);
 bool game_update(game_t *g, table_t *t);   /* one frame; true when a shot just ended */
 /* after a push-out: play the table (true) or hand it back to the pusher (false) */

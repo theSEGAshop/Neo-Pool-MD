@@ -88,6 +88,8 @@ void np_sram_write(uint16_t off, const uint8_t *src, uint16_t n);
 void save_defaults(save_t *s);
 bool save_load(save_t *s);            /* false: no good copy (defaults loaded) */
 bool save_write(save_t *s);           /* bumps seq, writes the older bank, verifies */
+extern uint16_t save_flash;           /* frames left to show SAVING... (every write sets it; the main loop counts down) */
+#define SAVE_FLASH_FRAMES 60
 uint16_t save_checksum(const save_t *s);
 
 /* ---- statistics, fed by the front end ---- */
