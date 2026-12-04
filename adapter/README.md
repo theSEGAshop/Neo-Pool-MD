@@ -79,8 +79,13 @@ pin 6  TL  not connected (leave it unwired at both ends)
 
 ## Updating the firmware
 
-Make a new adapter file in the page (the newest firmware goes into it), then put the Pico in its USB-drive
-mode (RP2350, or RPI-RP2 on a Pico W) and drag the file on. Any of these gets it there:
+Make a new adapter file in the page (the newest firmware goes into it), then put it on the Pico. The easy way,
+in Chrome or Edge with the Pico plugged into the PC: press **Write it to the Pico**. The page restarts the Pico
+as its USB drive by itself (it asks for the Pico's port the first time and remembers it), then press the button
+again and choose the drive (RP2350, or RPI-RP2 on a Pico W). It won't restart the adapter while you're paired.
+A brand-new Pico, without the adapter firmware yet, needs its BOOTSEL button held while you plug it in.
+
+Without the page's button, put the Pico in its USB-drive mode and drag the file on. Any of these gets it there:
 
 - type `BOOTSEL` and Enter in a serial terminal on the Pico's COM port (115200; PuTTY, the Arduino IDE's
   serial monitor...). The power-on line `FIRMWARE: ... build ...` says which firmware it has.

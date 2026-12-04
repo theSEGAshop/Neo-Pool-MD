@@ -179,7 +179,8 @@ footer a { color: var(--chalk); }
       <div class="note" id="setupNote" role="status"></div>
       <details>
         <summary>How to put it on the adapter</summary>
-        <p>Hold the Pico's BOOTSEL button while you plug it into this PC. It opens like a USB stick (named <b id="driveName">RP2350</b>). Drag the file onto it (or use "Write it to the Pico" in Chrome or Edge). The Pico restarts by itself.</p>
+        <p><b>In Chrome or Edge:</b> plug the Pico into this PC with a USB lead and press "Write it to the Pico". If it already has the adapter firmware, the page restarts it as a USB drive by itself (choose its port the first time); then press the button again and choose the drive (named <b id="driveName">RP2350</b>). A brand-new Pico: hold its BOOTSEL button while you plug it in, then press the button and choose the drive.</p>
+        <p><b>Any browser:</b> hold the Pico's BOOTSEL button while you plug it in, and drag the file onto the drive it opens as. The Pico restarts by itself with the new file.</p>
         <p>Its light then shows how it's doing: a blink every 2 seconds means it's ready, and you can pair it here.</p>
         <p>Made your adapter file before secure pairing came in? Make it again and put it on the Pico: older files can't take part (the light flickers fast).</p>
       </details>
@@ -1073,7 +1074,7 @@ if (typeof module !== "undefined") module.exports = NPL;
   });
   function showBoard() { $("fBoard").value = board; $("driveName").textContent = NPL.BOARDS[board].drive; $("fwName").textContent = NPL.BOARDS[board].fw; }
   showBoard();
-  $("fBoard").onchange = function () { board = $("fBoard").value; store.set("board", board); showBoard(); $("bWrite").hidden = true; built = null; };
+  $("fBoard").onchange = function () { board = $("fBoard").value; store.set("board", board); showBoard(); $("bWrite").hidden = true; built = null; writeStage = "restart"; };
   NPL.WSEC.forEach(function (x) { var o = document.createElement("option"); o.value = x[0]; o.textContent = x[1]; $("fWsec").appendChild(o); });
   $("fWsec").value = String(wsec);
   $("fWsec").onchange = function () { wsec = +$("fWsec").value; store.set("wsec", String(wsec)); setupNote("Make the adapter file again and put it on the Pico for this to take effect."); };
@@ -1131,6 +1132,7 @@ if (typeof module !== "undefined") module.exports = NPL;
       var page = NPL.configBlock({ ssid: ssid, pass: pass, broker: b.host, port: b.port, id: aid, name: playerName(), country: country,
                                    wsec: wsec, key: keyOf(aid) });
       built = NPL.buildUf2(fw, page, board);
+      writeStage = "restart"; writeLabel();
       var a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([built], { type: "application/octet-stream" }));
       a.download = "npl_adapter_" + aid + ".uf2"; document.body.appendChild(a); a.click(); a.remove();
@@ -1138,13 +1140,79 @@ if (typeof module !== "undefined") module.exports = NPL;
       if (window.showDirectoryPicker) $("bWrite").hidden = false;
     }).catch(function (e) { setupNote(e.message || String(e), true); });
   };
-  $("bWrite").onclick = function () {
-    if (!built) return;
+  /* "Write it to the Pico", in two clicks. The first restarts the Pico as its USB drive over its USB serial port
+     (Web Serial): opening the port at 1200 baud, and if the Pico is still there after that, typing BOOTSEL
+     (adapter/pico/main.c). The port is remembered after the first time. The second click picks the drive and
+     writes the file: browsers only open the drive picker straight after a click. Never while paired, so a link
+     game isn't cut off. The 1200-baud port is opened only here, for a moment, and never again by itself. */
+  var RPI_VID = 0x2E8A, writeStage = "restart";
+  function writeLabel() {
+    $("bWrite").textContent = writeStage === "drive" ? "Now choose the Pico's " + NPL.BOARDS[board].drive + " drive" : "Write it to the Pico";
+  }
+  function picoGone(port, ms) {                        /* true once the Pico's serial port disappears (it restarted) */
+    return new Promise(function (resolve) {
+      var t = setTimeout(function () { finish(false); }, ms);
+      function on(e) { if (!e || e.target === port || e.port === port) finish(true); }
+      function finish(v) {
+        clearTimeout(t);
+        if (port.removeEventListener) port.removeEventListener("disconnect", on);
+        navigator.serial.removeEventListener("disconnect", on);
+        resolve(v);
+      }
+      if (port.addEventListener) port.addEventListener("disconnect", on);
+      navigator.serial.addEventListener("disconnect", on);
+    });
+  }
+  function restartPico() {                             /* resolves true (restarted) or false; rejects if no port */
+    return navigator.serial.getPorts().then(function (ports) {
+      var ours = ports.filter(function (p) { var i = p.getInfo ? p.getInfo() : {}; return i.usbVendorId === RPI_VID; });
+      return ours.length === 1 ? ours[0] : navigator.serial.requestPort({ filters: [{ usbVendorId: RPI_VID }] });
+    }).then(function (port) {
+      var gone = picoGone(port, 3000);
+      return port.open({ baudRate: 1200 })             /* the restart */
+        .then(function () { return port.close().catch(function () {}); }, function (e) { port.busy = e; })
+        .then(function () { return gone; })
+        .then(function (ok) {
+          if (ok) return true;
+          var gone2 = picoGone(port, 3000);            /* still there: type BOOTSEL at the normal speed */
+          return port.open({ baudRate: 115200 }).then(function () {
+            var w = port.writable.getWriter();
+            return w.write(new TextEncoder().encode("\r\nBOOTSEL\r\n")).then(function () {
+              w.releaseLock(); return port.close().catch(function () {});
+            });
+          }).then(function () { return gone2; }, function (e) { throw port.busy || e; });
+        });
+    });
+  }
+  function writeDrive() {
     window.showDirectoryPicker({ mode: "readwrite" }).then(function (dir) {
       return dir.getFileHandle("npl_adapter.uf2", { create: true }).then(function (h) { return h.createWritable(); })
         .then(function (w) { return w.write(built).then(function () { return w.close(); }); });
-    }).then(function () { setupNote("Written. The Pico restarts by itself with your settings."); },
+    }).then(function () { writeStage = "restart"; writeLabel(); setupNote("Written. The Pico restarts by itself with your settings."); },
             function (e) { if (e && e.name !== "AbortError") setupNote("Couldn't write to that drive: " + (e.message || e), true); });
+  }
+  $("bWrite").onclick = function () {
+    if (!built) return;
+    if (writeStage === "drive") { writeDrive(); return; }
+    var drive = NPL.BOARDS[board].drive;
+    if (lobby && lobby.room) { setupNote("End the pairing first (step 2): restarting the adapter would cut off a game.", true); return; }
+    if (!navigator.serial) {
+      writeStage = "drive"; writeLabel();
+      setupNote("Hold the Pico's BOOTSEL button while you plug it in, then press the button again and choose the " + drive + " drive.");
+      return;
+    }
+    setupNote("Choose your Pico's port (the page remembers it). Cancel if the Pico is new or already shows as the " + drive + " drive.");
+    restartPico().then(function (ok) {
+      writeStage = "drive"; writeLabel();
+      setupNote(ok ? "The Pico has restarted as the " + drive + " drive. Press the button again and choose that drive." :
+        "The Pico didn't restart. Hold its BOOTSEL button while you plug it in, then press the button again and choose the " + drive + " drive.", !ok);
+    }, function (e) {
+      writeStage = "drive"; writeLabel();
+      if (e && e.name === "NotFoundError")
+        setupNote("No port chosen. If the Pico shows as the " + drive + " drive, press the button again and choose it. A new Pico: hold BOOTSEL while you plug it in first.");
+      else setupNote("Couldn't use the Pico's port" + (e && e.message ? " (" + e.message + ")" : "") +
+                     ". Close any other program that has it open (a serial monitor), or hold BOOTSEL while you plug the Pico in. Then press the button again.", true);
+    });
   };
   $("fName").onchange = function () { store.set("name", playerName()); if (lobby) lobby.rename(playerName()); };
   $("fSsid").onchange = function () { store.set("ssid", $("fSsid").value.trim()); };

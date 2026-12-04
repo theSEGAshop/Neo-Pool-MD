@@ -29,11 +29,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # GitHub's package mirror sometimes stalls for half an hour or more: give each try 6 minutes, three tries
       - name: Tools
+        timeout-minutes: 20
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib \
-                                  cmake ninja-build python3 build-essential libusb-1.0-0-dev pkg-config
+          for try in 1 2 3; do
+            if timeout 360 sh -c 'sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update && \
+                sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y gcc-arm-none-eabi libnewlib-arm-none-eabi \
+                  libstdc++-arm-none-eabi-newlib cmake ninja-build python3 build-essential libusb-1.0-0-dev pkg-config'; then exit 0; fi
+            echo "the package download stalled or failed (try $try): again"; sleep 10
+          done
+          exit 1
 
       - name: Pico SDK
         run: |
