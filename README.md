@@ -708,8 +708,8 @@ Enjoy!
 CHANGES
 -------
 2026-12-04 (late) - V0.9.3
-- Main menu: TOURNAMENT, LINK PLAY and OPTIONS at the bottom, one block lined up in the middle (evenly
-  spaced: row 23 is lifted 2 px like 25 and 27); STATS moved into OPTIONS (B from the stats goes back
+- Main menu: TOURNAMENT, LINK PLAY and OPTIONS at the bottom, each centred ("> NAME <" when chosen), evenly
+  spaced (row 23 is lifted 2 px like 25 and 27); STATS moved into OPTIONS (B from the stats goes back
   there), LINK PLAY out of OPTIONS (B from its lobby goes back to the main menu). A tournament part-way
   through shows as TOURNAMENT (ON).
 
