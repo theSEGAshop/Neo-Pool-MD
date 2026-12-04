@@ -288,7 +288,7 @@ Quitting counts as an abandoned game for the profiles at the table. See Save and
 
 ### 10. Link Play (Two Consoles)
 
-#### OPTIONS > LINK PLAY
+#### MAIN MENU > LINK PLAY
 Link play allows two consoles to play together using a Zero Tolerance link cable plugged into Port 2 on both consoles.
 
 #### Setting up the connection
@@ -707,6 +707,12 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-04 (late) - V0.9.3
+- Main menu: TOURNAMENT, LINK PLAY and OPTIONS at the bottom, one block lined up in the middle (evenly
+  spaced: row 23 is lifted 2 px like 25 and 27); STATS moved into OPTIONS (B from the stats goes back
+  there), LINK PLAY out of OPTIONS (B from its lobby goes back to the main menu). A tournament part-way
+  through shows as TOURNAMENT (ON).
+
 2026-12-04 (night) - V0.9.2
 - TOURNAMENT (main menu, above STATS): up to 8 saves (people or CPU saves) in one mode (not practice or
   3-player cut-throat), KNOCKOUT (byes for the top seeds) or LEAGUE (match wins, then game difference), each
