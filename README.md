@@ -924,8 +924,10 @@ CHANGES
   Title C: OPTIONS > MUSIC (src/title.c; settings in the save, src/stats.h music_cfg_t; playback in
   src/audio.c). The library table in src/audio.c lists every song with its genre: add new songs at the
   end (the saved ON/OFF bits are by position). Version 1 saves are upgraded (profiles kept; MUSIC OFF
-  becomes VOLUME OFF). SOUND EFFECTS LOW plays quiet copies (res/sfx/low, tools/gen_sfx_low.py), as
-  XGM2 has no PCM volume.
+  becomes VOLUME OFF). SOUND EFFECTS is ON / OFF (XGM2 has no PCM volume; the quiet LOW copies were
+  removed 2026-12-04 to save ROM space, along with 12 songs: Jack The Rack, Glass Table, Velvet Horizon,
+  Chalk And Stars, Golden Break, Side Pocket Skies, Mirror Shot, Prism Shot, Final Frame, Event Horizon,
+  Pocket Rocket, Safety Shot - their VGMs stay in res/music, out of the build).
 
 2026-11-25 (Frankie) - 4 more music tracks
 - tools/gen_music.py: lounge (jazz, 100 BPM), funk (disco, 112.5 BPM), dnb (drum and bass, 180 BPM),

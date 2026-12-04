@@ -43,26 +43,6 @@ WAV     snd_win         "sfx/win.wav"         XGM2
 # TSS Studios boot splash jingle: tools/gen_splash.py (FM + PSG only, no PCM). The splash art is res/splash_art.h.
 XGM2    mus_splash  "music/splash.vgm"
 
-# Quiet copies for SOUND EFFECTS: LOW (tools/gen_sfx_low.py; XGM2 has no PCM volume).
-WAV     snd_click0_lo       "sfx/low/click0.wav" XGM2
-WAV     snd_click1_lo       "sfx/low/click1.wav" XGM2
-WAV     snd_click2_lo       "sfx/low/click2.wav" XGM2
-WAV     snd_click3_lo       "sfx/low/click3.wav" XGM2
-WAV     snd_click4_lo       "sfx/low/click4.wav" XGM2
-WAV     snd_cushion0_lo     "sfx/low/cushion0.wav" XGM2
-WAV     snd_cushion1_lo     "sfx/low/cushion1.wav" XGM2
-WAV     snd_cushion2_lo     "sfx/low/cushion2.wav" XGM2
-WAV     snd_cue0_lo         "sfx/low/cue0.wav" XGM2
-WAV     snd_cue1_lo         "sfx/low/cue1.wav" XGM2
-WAV     snd_cue2_lo         "sfx/low/cue2.wav" XGM2
-WAV     snd_pocket0_lo      "sfx/low/pocket0.wav" XGM2
-WAV     snd_pocket1_lo      "sfx/low/pocket1.wav" XGM2
-WAV     snd_ret_lo          "sfx/low/ret.wav" XGM2
-WAV     snd_menu_move_lo    "sfx/low/menu_move.wav" XGM2
-WAV     snd_menu_change_lo  "sfx/low/menu_change.wav" XGM2
-WAV     snd_menu_select_lo  "sfx/low/menu_select.wav" XGM2
-WAV     snd_foul_lo         "sfx/low/foul.wav" XGM2
-WAV     snd_win_lo          "sfx/low/win.wav" XGM2
 
 # Chiptune library (tools/gen_chiptunes.py): FM + PSG only, no PCM. House:
 XGM2    mus_house_1        "music/chip/house_1.vgm"
@@ -72,25 +52,15 @@ XGM2    mus_house_4        "music/chip/house_4.vgm"
 XGM2    mus_house_5         "music/chip/house_5.vgm"
 XGM2    mus_house_6        "music/chip/house_6.vgm"
 XGM2    mus_house_7          "music/chip/house_7.vgm"
-XGM2    mus_house_8          "music/chip/house_8.vgm"
 XGM2    mus_house_9          "music/chip/house_9.vgm"
 XGM2    mus_house_10         "music/chip/house_10.vgm"
 XGM2    mus_house_11         "music/chip/house_11.vgm"
-XGM2    mus_house_12         "music/chip/house_12.vgm"
-XGM2    mus_trance_1         "music/chip/trance_1.vgm"
 XGM2    mus_trance_2         "music/chip/trance_2.vgm"
 XGM2    mus_trance_3         "music/chip/trance_3.vgm"
 XGM2    mus_trance_4         "music/chip/trance_4.vgm"
-XGM2    mus_trance_5         "music/chip/trance_5.vgm"
 XGM2    mus_trance_6         "music/chip/trance_6.vgm"
 XGM2    mus_trance_7         "music/chip/trance_7.vgm"
-XGM2    mus_trance_8         "music/chip/trance_8.vgm"
-XGM2    mus_trance_9         "music/chip/trance_9.vgm"
-XGM2    mus_trance_10        "music/chip/trance_10.vgm"
-XGM2    mus_trance_11        "music/chip/trance_11.vgm"
-XGM2    mus_trance_12        "music/chip/trance_12.vgm"
 XGM2    mus_pop_1            "music/chip/pop_1.vgm"
-XGM2    mus_pop_2            "music/chip/pop_2.vgm"
 XGM2    mus_pop_3            "music/chip/pop_3.vgm"
 XGM2    mus_pop_4            "music/chip/pop_4.vgm"
 XGM2    mus_pop_5            "music/chip/pop_5.vgm"
@@ -106,7 +76,6 @@ XGM2    mus_funk_4           "music/chip/funk_4.vgm"
 XGM2    mus_funk_5           "music/chip/funk_5.vgm"
 XGM2    mus_dnb_1            "music/chip/dnb_1.vgm"
 XGM2    mus_dnb_2            "music/chip/dnb_2.vgm"
-XGM2    mus_dnb_3            "music/chip/dnb_3.vgm"
 XGM2    mus_dnb_4            "music/chip/dnb_4.vgm"
 XGM2    mus_dnb_5            "music/chip/dnb_5.vgm"
 XGM2    mus_ambient_1        "music/chip/ambient_1.vgm"
@@ -120,7 +89,6 @@ XGM2    mus_funk_6           "music/chip/funk_6.vgm"
 XGM2    mus_dnb_6            "music/chip/dnb_6.vgm"
 XGM2    mus_ambient_6        "music/chip/ambient_6.vgm"
 XGM2    mus_house_13         "music/chip/house_13.vgm"
-XGM2    mus_trance_13        "music/chip/trance_13.vgm"
 XGM2    mus_pop_7            "music/chip/pop_7.vgm"
 XGM2    mus_pop_8            "music/chip/pop_8.vgm"
 XGM2    mus_pop_9            "music/chip/pop_9.vgm"

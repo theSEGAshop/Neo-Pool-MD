@@ -840,7 +840,7 @@ static void draw_music(const save_t *sv)
         const char *label;
         switch (r) {
         case 0: label = "VOLUME";        mini_snprintf(v, sizeof v, "%s", VOL_NAME[m->volume]); break;
-        case 1: label = "SOUND EFFECTS"; mini_snprintf(v, sizeof v, "%s", VOL_NAME[m->sfx]); break;
+        case 1: label = "SOUND EFFECTS"; mini_snprintf(v, sizeof v, "%s", m->sfx == MV_OFF ? "OFF" : "ON"); break;
         case 2: label = "PLAY MODE";     mini_snprintf(v, sizeof v, "%s", m->shuffle ? "RANDOM" : "SEQUENTIAL"); break;
         case 3: label = "PLAY TIMER";    mini_snprintf(v, sizeof v, "%d MINUTE%s", m->timer, m->timer == 1 ? "" : "S"); break;
         default: { u8 t, on = songs_on(0xFF, &t); label = "LIBRARY"; mini_snprintf(v, sizeof v, "%d/%d ON", on, t); break; }
@@ -1733,7 +1733,7 @@ bool title_frame(u16 pressed, save_t *sv)
         if (d) {
             switch (mus_row) {
             case 0: m->volume = (u8)((m->volume + 3 + d) % 3); music_apply(); break;
-            case 1: m->sfx = (u8)((m->sfx + 3 + d) % 3); break;      /* the click below is at the new level */
+            case 1: m->sfx = m->sfx == MV_OFF ? MV_HIGH : MV_OFF; break;   /* ON / OFF (no LOW: XGM2 has no PCM volume) */
             case 2: m->shuffle = !m->shuffle; break;
             case 3: m->timer = (u8)(1 + (m->timer - 1 + 4 + d) % 4); break;
             default: break;

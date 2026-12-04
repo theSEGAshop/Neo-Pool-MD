@@ -1946,7 +1946,7 @@ static void pm_draw(void)
             const char *label;
             switch (r) {
             case 0: label = "VOLUME";        snprintf(v, sizeof v, "%s", VOL[m->volume]); break;
-            case 1: label = "SOUND EFFECTS"; snprintf(v, sizeof v, "%s", VOL[m->sfx]); break;
+            case 1: label = "SOUND EFFECTS"; snprintf(v, sizeof v, "%s", m->sfx == MV_OFF ? "OFF" : "ON"); break;
             case 2: label = "PLAY MODE";     snprintf(v, sizeof v, "%s", m->shuffle ? "RANDOM" : "SEQUENTIAL"); break;
             case 3: label = "PLAY TIMER";    snprintf(v, sizeof v, "%d MINUTE%s", m->timer, m->timer == 1 ? "" : "S"); break;
             default: { u8 t, on = pm_songs_on(0xFF, &t); label = "LIBRARY"; snprintf(v, sizeof v, "%d/%d ON", on, t); break; }
@@ -2009,7 +2009,7 @@ static bool pm_input(u16 pressed)
         if (d && pm_row < 4) {
             switch (pm_row) {
             case 0: m->volume = (u8)((m->volume + 3 + d) % 3); music_apply(); break;
-            case 1: m->sfx = (u8)((m->sfx + 3 + d) % 3); break;
+            case 1: m->sfx = m->sfx == MV_OFF ? MV_HIGH : MV_OFF; break;
             case 2: m->shuffle = !m->shuffle; break;
             default: m->timer = (u8)(1 + (m->timer - 1 + 4 + d) % 4); break;
             }

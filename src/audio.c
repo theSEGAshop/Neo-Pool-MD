@@ -9,10 +9,10 @@
 
 /* ------------------------------------------------------------------ sample table */
 
-/* Every effect in two loudnesses: SGDK's XGM2 driver has no PCM volume, so SOUND EFFECTS: LOW plays the
- * quiet copies (res/sfx/low, tools/gen_sfx_low.py). */
-typedef struct { const u8 *data[2]; u32 len[2]; u8 frames; } sfx_t;
-#define S(n, fr) { { n, n##_lo }, { sizeof(n), sizeof(n##_lo) }, fr }
+/* SOUND EFFECTS is ON or OFF: SGDK's XGM2 driver has no PCM volume (the quiet copies for a LOW setting were
+ * taken out to save ROM space). */
+typedef struct { const u8 *data; u32 len; u8 frames; } sfx_t;
+#define S(n, fr) { n, sizeof(n), fr }
 /* frames: how long the sound is heard (for channel stealing), not the sample length */
 static const sfx_t SFX_CLICK[5]   = { S(snd_click0, 4), S(snd_click1, 5), S(snd_click2, 6), S(snd_click3, 6), S(snd_click4, 7) };
 static const sfx_t SFX_CUSHION[3] = { S(snd_cushion0, 8), S(snd_cushion1, 10), S(snd_cushion2, 12) };
@@ -34,7 +34,6 @@ static const char *const GENRE_NAME[G_COUNT] = {
 typedef struct { const u8 *data; const char *name; u8 genre; } track_t;
 static const track_t LIB[] = {
     { mus_house_1, "ZERO-G BREAK",       G_HOUSE },   /* slot 0 was the placeholder CORNER POCKET */
-    { mus_trance_1, "VELVET HORIZON",     G_TRANCE },  /* was GREEN BAIZE DREAMS, now the title music only (TITLE_SONG) */
     { mus_pop_1,       "NEON CUSHION",       G_POP },  /* was a placeholder */
     { mus_lounge_1,    "VELVET RAIL",        G_LOUNGE },  /* was a placeholder */
     { mus_funk_1,      "BANK SHOT BOOGIE",   G_FUNK },  /* was a placeholder */
@@ -46,23 +45,14 @@ static const track_t LIB[] = {
     { mus_house_5, "COMET SPIN",         G_HOUSE },
     { mus_house_6, "STARLIGHT RACK",     G_HOUSE },
     { mus_house_7,  "ISLAND BREAK",      G_HOUSE },
-    { mus_house_8,  "JACK THE RACK",     G_HOUSE },
     { mus_house_9,  "MIRRORBALL MASSE",  G_HOUSE },
     { mus_house_10, "LOTUS POCKET",      G_HOUSE },
     { mus_house_11, "HYPERSPACE HUSTLE", G_HOUSE },
-    { mus_house_12, "GLASS TABLE",       G_HOUSE },
     { mus_trance_2,  "CUE BALL SUNRISE",   G_TRANCE },
     { mus_trance_3,  "EIGHT BALL AURORA",  G_TRANCE },
     { mus_trance_4,  "SPIN CYCLE",         G_TRANCE },
-    { mus_trance_5,  "CHALK AND STARS",    G_TRANCE },
     { mus_trance_6,  "LONG POT LULLABY",   G_TRANCE },
     { mus_trance_7,  "BAIZE RUNNER",       G_TRANCE },
-    { mus_trance_8,  "GOLDEN BREAK",       G_TRANCE },
-    { mus_trance_9,  "SIDE POCKET SKIES",  G_TRANCE },
-    { mus_trance_10, "MIRROR SHOT",        G_TRANCE },
-    { mus_trance_11, "PRISM SHOT",         G_TRANCE },
-    { mus_trance_12, "FINAL FRAME",        G_TRANCE },
-    { mus_pop_2,       "POCKET ROCKET",      G_POP },
     { mus_pop_3,       "CHERRY SEVEN",       G_POP },
     { mus_pop_4,       "ARCADE KISS",        G_POP },
     { mus_pop_5,       "LASER RACK",         G_POP },
@@ -75,7 +65,6 @@ static const track_t LIB[] = {
     { mus_funk_4,      "STRUT THE BAIZE",    G_FUNK },
     { mus_funk_5,      "SCREW BACK",         G_FUNK },
     { mus_dnb_2,       "RED TO BLACK",       G_DNB },
-    { mus_dnb_3,       "SAFETY SHOT",        G_DNB },
     { mus_dnb_4,       "CANNON RUN",         G_DNB },
     { mus_dnb_5,       "SNOOKERED",          G_DNB },
     { mus_ambient_2,   "DUST ON THE BAIZE",  G_AMBIENT },
@@ -88,7 +77,6 @@ static const track_t LIB[] = {
     { mus_dnb_6,       "LIGHTSPEED BREAK",   G_DNB },
     { mus_ambient_6,   "AFTER HOURS",        G_AMBIENT },
     { mus_house_13,    "SUPERNOVA SCREW",    G_HOUSE },
-    { mus_trance_13,   "EVENT HORIZON",      G_TRANCE },
     { mus_pop_7,       "SUGAR BREAK",        G_POP },
     { mus_pop_8,       "VHS VELVET",         G_POP },
     { mus_pop_9,       "CHROME CORNER",      G_POP },
@@ -181,8 +169,7 @@ static void start(const sfx_t *s, u8 prio)
     }
     busy_until[best] = (u16)(now + s->frames);
     busy_prio[best] = prio;
-    const u8 q = mc->sfx == MV_LOW ? 1 : 0;
-    XGM2_playPCMEx(s->data[q], s->len[q], (SoundPCMChannel)(SOUND_PCM_CH1 + best), 15, FALSE, FALSE);
+    XGM2_playPCMEx(s->data, s->len, (SoundPCMChannel)(SOUND_PCM_CH1 + best), 15, FALSE, FALSE);
     last_start = now;
 }
 
@@ -256,7 +243,7 @@ void audio_bind(music_cfg_t *m)
     mc = m ? m : &mc_default;
     if (mc->timer < 1 || mc->timer > 4) mc->timer = 3;
     if (mc->volume > MV_HIGH) mc->volume = MV_HIGH;
-    if (mc->sfx > MV_HIGH) mc->sfx = MV_HIGH;
+    if (mc->sfx != MV_OFF) mc->sfx = MV_HIGH;          /* effects are ON (HIGH) or OFF: an old LOW is ON */
 }
 
 /* the title screen has its own music; a library song still playing (back from a game) fades out into it,
