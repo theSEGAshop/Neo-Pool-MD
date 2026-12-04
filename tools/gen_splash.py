@@ -322,12 +322,7 @@ def logo_layer(base):
                     wid[y][x] = w
     pw = len(PRESENTS) * 6 - 1
     px0 = 160 - (pw >> 1)
-    for i, ch in enumerate(PRESENTS):
-        for r, row in enumerate(SMALL[ch]):
-            for c, v in enumerate(row):
-                if v == '#':
-                    x, y = px0 + i * 6 + c, PRESENTS_Y + r
-                    lay[y][x] = 15; wid[y][x] = 3
+    # (the small PRESENTS text under the balls was taken out 2026-12-04: the balls carry the letters)
     return lay, wid, px0
 
 MASK_W = (W - LX + 7) // 8

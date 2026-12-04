@@ -717,7 +717,8 @@ CHANGES
 - 3-ball: a tie is played off by the tied players (it used to go to the first seat, the host on the link).
 - The game saves once, at its end (A next game, C title, A after the link closed), not after every shot.
 - LINK PLAY: the winner's message waits until both consoles agree, like the A/C prompt.
-- Splash: eight balls carry P R E S E N T S onto the table (the eighth a yellow stripe).
+- Splash: eight balls carry P R E S E N T S onto the table (the eighth a yellow stripe); the small PRESENTS
+  text under them is gone.
 
 2026-12-04 (evening) - V0.9.1
 - Splash: "Studi" and the last s respaced so the 8-ball has the same gap each side; the shine that crosses
