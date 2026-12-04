@@ -23,6 +23,14 @@ permissions:
   pages: write
   id-token: write
 
+# One run at a time per branch: a merge to main starts this workflow twice (the push, and the Game ROM
+# workflow's dispatch after it updates neopool.bin), and both used to save the adapter files to main at
+# once. The later run now waits for the earlier one to finish (nothing is cancelled, so a Pages deploy is
+# never cut off half way).
+concurrency:
+  group: adapter-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   firmware:
     runs-on: ubuntu-24.04
@@ -96,6 +104,14 @@ jobs:
       - name: Keep adapter/web/npl_adapter*.uf2 current (main only)
         if: github.ref == 'refs/heads/main'
         run: |
+          # Work on main as it is now (another run may have saved these files since this one started), and
+          # leave it alone if the firmware's sources changed after this run's commit: a newer run builds those.
+          git fetch --depth=50 origin main
+          rc=0; git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- adapter ':!adapter/web' src/link.c src/link.h src/net.c src/net.h || rc=$?
+          if [ "$rc" = 1 ]; then
+            echo "main has newer firmware sources than this run: leaving the adapter files to the newer run"; exit 0
+          elif [ "$rc" != 0 ]; then exit "$rc"; fi
+          git checkout -q -B keep-uf2 FETCH_HEAD
           changed=0
           for f in npl_adapter.uf2 npl_adapter_picow.uf2; do
             if ! cmp -s "$f" "adapter/web/$f"; then cp "$f" "adapter/web/$f"; git add "adapter/web/$f"; changed=1; fi
@@ -104,7 +120,6 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -m "adapter: rebuilt npl_adapter.uf2 / npl_adapter_picow.uf2 (no settings) [skip ci]"
-            git pull --rebase origin main
             git push origin HEAD:main
           fi
 
