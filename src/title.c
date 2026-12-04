@@ -44,9 +44,10 @@ static u16 t_bg, t_font, t_ball, t_logo[2];
 #define HDR_ROW 8
 #define FOOT_A 25
 #define FOOT_B 27
+#define FOOT_0 23                     /* the main menu's TOURNAMENT row: lifted like 25 and 27, so the three are evenly spaced */
 static u16 t_font_up[2], t_font_cap[2];               /* [0]: up 4 (the header), [1]: up 2 (the footer) */
-static u8 row_shift(u16 row) { return row == HDR_ROW ? 1 : (row == FOOT_A || row == FOOT_B) ? 2 : 0; }   /* 0: none, else set+1 */
-static bool cap_row(u16 row) { return row == HDR_ROW - 1 || row == FOOT_A - 1 || row == FOOT_B - 1; }
+static u8 row_shift(u16 row) { return row == HDR_ROW ? 1 : (row == FOOT_0 || row == FOOT_A || row == FOOT_B) ? 2 : 0; }   /* 0: none, else set+1 */
+static bool cap_row(u16 row) { return row == HDR_ROW - 1 || row == FOOT_0 - 1 || row == FOOT_A - 1 || row == FOOT_B - 1; }
 static char text_cache[28][39];
 
 /* ------------------------------------------------------------------ text (the Neo Geo fix layer) */
@@ -488,20 +489,6 @@ static void centre_text(u16 row, const char *s, bool hi)
 }
 static void put_centre(u16 row, const char *s) { centre_text(row, s, FALSE); }
 
-/* a centred row with something in each corner too (the title's bottom row: PAL / NTSC and the version) */
-static void centre_corners(u16 row, const char *s, const char *left, const char *right, bool hi)
-{
-    char l[40];
-    for (u16 i = 0; i < 38; i++) l[i] = ' ';
-    l[38] = 0;
-    u16 n = 0; while (s[n]) n++;
-    u16 i = n < 38 ? (38 - n) / 2 : 0;
-    for (u16 k = 0; k < n && i < 38; k++) l[i++] = s[k];
-    for (u16 k = 0; left[k] && k < 38; k++) l[k] = left[k];
-    n = 0; while (right[n]) n++;
-    for (u16 k = 0; k < n && k < 38; k++) l[38 - n + k] = right[k];
-    put_text(row, l, hi);
-}
 static void put_centre_hi(u16 row, const char *s) { centre_text(row, s, TRUE); }
 
 static void clear_rows(u16 a, u16 b) { for (u16 r = a; r <= b; r++) put_line(r, ""); }
@@ -532,13 +519,27 @@ static void draw_menu(const save_t *sv)
     }
     if (debug_mode) put_line(14, "        PRESS A TO START   DEBUG"); else put_line(14, "           PRESS A TO START");
     put_centre(17, mode_desc[mode]);
-    /* TOURNAMENT, STATS and OPTIONS: the last rows of the menu, reached with up/down like the others */
-    const u8 tr = (u8)(n + 1), st = (u8)(n + 2), op = (u8)(n + 3);
-    const char *tn_label = tourney.on ? "TOURNAMENT (IN PROGRESS)" : "TOURNAMENT";
-    if (setup_row == tr) { mini_snprintf(l, sizeof l, "> %s <", tn_label); put_centre_hi(23, l); } else put_centre(23, tn_label);
-    if (setup_row == st) put_centre_hi(25, "> STATS <"); else put_centre(25, "STATS");
-    const char *tv = SYS_isPAL() ? "PAL" : "NTSC";     /* bottom left: the console's mode; bottom right: the version */
-    centre_corners(27, setup_row == op ? "> OPTIONS <" : "OPTIONS", tv, NP_VERSION, setup_row == op);
+    /* TOURNAMENT, LINK PLAY and OPTIONS: the last rows of the menu, reached with up/down like the others;
+       each centred on the screen (the chosen one as "> NAME <"), evenly spaced (rows 23, 25, 27) */
+    const u8 tr = (u8)(n + 1);                         /* then LINK PLAY (n + 2) and OPTIONS (n + 3) */
+    const char *lab[3] = { tourney.on ? "TOURNAMENT (ON)" : "TOURNAMENT", "LINK PLAY", "OPTIONS" };
+    for (u8 k = 0; k < 3; k++) {
+        const bool sel = setup_row == tr + k;
+        char t[24], r[40];
+        mini_snprintf(t, sizeof t, sel ? "> %s <" : "%s", lab[k]);
+        u8 m = 0; while (t[m]) m++;
+        for (u8 i = 0; i < 38; i++) r[i] = ' ';
+        r[38] = 0;
+        const u8 x0 = (u8)((38 - m) / 2);
+        for (u8 i = 0; i < m; i++) r[x0 + i] = t[i];
+        if (k == 2) {                                   /* bottom left: the console's mode; bottom right: the version */
+            const char *tv = SYS_isPAL() ? "PAL" : "NTSC";
+            for (u8 i = 0; tv[i]; i++) r[i] = tv[i];
+            u16 vl = 0; while (NP_VERSION[vl]) vl++;
+            for (u16 i = 0; i < vl; i++) r[38 - vl + i] = NP_VERSION[i];
+        }
+        put_text((u16)(23 + 2 * k), r, sel);
+    }
 }
 
 /* ---- player select: a save (or guest) for every seat; CPU seats take CPU saves ---- */
@@ -826,12 +827,12 @@ static void draw_name(void)
 
 /* ---- options (C on the title): MUSIC for now ---- */
 static u8 opt_row, mus_row, lib_row, lib_top, gen_row, gen_top, cur_genre;
-static const char *const OPT_ITEM[] = { "MUSIC", "MEMORY", "LINK PLAY", "REWARDS", "LINK TEST" };
+static const char *const OPT_ITEM[] = { "MUSIC", "MEMORY", "STATS", "REWARDS", "LINK TEST" };
 static const char *const OPT_DESC[] = { "ON/OFF, PLAY MODE AND SONGS", "SAVES: DELETE ONE, OR WIPE THEM ALL",
-                                        "TWO CONSOLES: CABLE OR ADAPTER, PORT 2",
+                                        "SAVES, THEIR STATS AND RANKINGS",
                                         "PRIZES FROM NEO-POOL-MD-LINK",
                                         "CHECK THE LINK CABLE (PORT 2)" };
-enum { OR_MUSIC, OR_MEMORY, OR_NET, OR_REWARDS, OR_LINK };
+enum { OR_MUSIC, OR_MEMORY, OR_STATS, OR_REWARDS, OR_LINK };
 #define OPT_N (debug_mode ? 5 : 4)                    /* LINK TEST: debug mode only */
 #define LIST_ROWS 11                                  /* the tall panel's text rows, 9-19 */
 
@@ -1277,7 +1278,7 @@ static bool lobby_input(u16 pressed, s8 d, save_t *sv)
     net_t *t = &md_net;
     if (pressed & K_B) {
         if (t->ready_me) { net_set_ready(t, FALSE); sfx_ui(UI_MOVE); }
-        else { lobby_close(); sfx_ui(UI_MOVE); opt_row = OR_NET; go(TS_OPTIONS); return FALSE; }
+        else { lobby_close(); sfx_ui(UI_MOVE); go(TS_MENU); return FALSE; }   /* (the main menu's LINK PLAY) */
     }
     /* safety, as on LINK TEST: never with a pad in port 2 */
     if (nl_blocked) {
@@ -1364,7 +1365,7 @@ static void draw_lobby(const save_t *sv)
         for (u8 r = 12; r <= 19; r++) if (r != 17 && r != 18) put_line(r, "");   /* each row once a frame */
         put_centre(17, "CABLE IN PORT 2 ON BOTH CONSOLES");
         put_centre(18, "ONE HOST (MODE, RULES), ONE JOIN");
-        put_centre(TALL_LABEL, "OPTIONS > LINK PLAY");
+        put_centre(TALL_LABEL, "MAIN MENU > LINK PLAY");
         put_line(25, "LEFT/RIGHT HOST OR JOIN");
         put_line(27, "            B BACK");
         return;
@@ -1470,7 +1471,7 @@ static void draw_tsetup(const save_t *sv)
                       sv->prof[list[i]].kind == PK_CPU ? "CPU" : "");
         put_line((u16)(13 + r), l);
     }
-    put_centre(TALL_LABEL, n < 2 ? "MAKE TWO SAVES FIRST (STATS)" : "MAIN MENU > TOURNAMENT");
+    put_centre(TALL_LABEL, n < 2 ? "MAKE TWO SAVES: OPTIONS > STATS" : "MAIN MENU > TOURNAMENT");
     put_line(25, tsu_row >= 3 ? "UP/DOWN SELECT  A IN OR OUT" : "UP/DOWN SELECT  LEFT/RIGHT CHANGE");
     put_line(27, tsu_n >= 2 ? "START BEGIN       B BACK" : "            B BACK");
 }
@@ -1809,12 +1810,13 @@ bool title_frame(u16 pressed, save_t *sv)
     case TS_MENU: {
         p1_person(sv);                                /* a first-seat CPU kept in the save, out of debug */
         const u8 nopt = n_opts(sv->mode);
-        const u8 row_tour = (u8)(nopt + 1), row_stats = (u8)(nopt + 2), row_opts = (u8)(nopt + 3), rows = (u8)(nopt + 4);
+        const u8 row_tour = (u8)(nopt + 1), row_link = (u8)(nopt + 2), row_opts = (u8)(nopt + 3), rows = (u8)(nopt + 4);
         if (setup_row >= rows) setup_row = 0;
         if (pressed & K_UP)   { setup_row = (u8)((setup_row + rows - 1) % rows); sfx_ui(UI_MOVE); }
         if (pressed & K_DOWN) { setup_row = (u8)((setup_row + 1) % rows); sfx_ui(UI_MOVE); }
-        const bool on_tour = setup_row == row_tour;
-        const bool on_stats = setup_row == row_stats || on_tour, on_opts = setup_row == row_opts;   /* (no left/right) */
+        const bool on_tour = setup_row == row_tour, on_link = setup_row == row_link;
+        const bool on_stats = on_link || on_tour, on_opts = setup_row == row_opts;   /* (no left/right on these) */
+        if (on_link && (pressed & (K_A | K_START))) { sfx_ui(UI_SELECT); lobby_open(sv); go(TS_NET); break; }
         if (on_tour && (pressed & (K_A | K_START))) {   /* one in progress (saved last time): its table */
             sfx_ui(UI_SELECT);
             if (tourney.on) { tn_quit_ask = FALSE; go(TS_TTABLE); } else { tsu_open(sv); go(TS_TSETUP); }
@@ -1827,11 +1829,6 @@ bool title_frame(u16 pressed, save_t *sv)
             if (was_mode) {
                 sv->mode = (u8)((sv->mode + GM_COUNT + d) % GM_COUNT);
             } else change_opt(c, mode_opts[sv->mode][setup_row - 1], d);
-        }
-        if (on_stats && !on_tour && (pressed & (K_A | K_START))) {      /* (B no longer jumps here) */
-            sfx_ui(UI_SELECT); stats_slot = 0; stats_page = 0;
-            if (!sv->intro_seen) { intro_page = 0; intro_wait = INTRO_WAIT; go(TS_INTRO); } else go(TS_STATS);
-            break;
         }
         if (pressed & (K_A | K_START)) {
             p1_person(sv);
@@ -1870,7 +1867,7 @@ bool title_frame(u16 pressed, save_t *sv)
             if (pressed & K_UP)   { stats_page = (u8)((stats_page + STATS_PAGES - 1) % STATS_PAGES); sfx_ui(UI_MOVE); }
             if (pressed & K_DOWN) { stats_page = (u8)((stats_page + 1) % STATS_PAGES); sfx_ui(UI_MOVE); }
         }
-        if (pressed & K_B) { sfx_ui(UI_MOVE); go(TS_MENU); break; }
+        if (pressed & K_B) { sfx_ui(UI_MOVE); opt_row = OR_STATS; go(TS_OPTIONS); break; }   /* (OPTIONS > STATS) */
         if (pressed & (K_A | K_START)) {
             edit_slot = stats_slot;
             sfx_ui(UI_SELECT);
@@ -1948,7 +1945,10 @@ bool title_frame(u16 pressed, save_t *sv)
             sfx_ui(UI_SELECT);
             if (opt_row == 0) { mus_row = 0; go(TS_MUSIC); }
             else if (opt_row == 1) { opt_row = 0; go(TS_MEMORY); }
-            else if (opt_row == OR_NET) { lobby_open(sv); go(TS_NET); }
+            else if (opt_row == OR_STATS) {
+                stats_slot = 0; stats_page = 0;
+                if (!sv->intro_seen) { intro_page = 0; intro_wait = INTRO_WAIT; go(TS_INTRO); } else go(TS_STATS);
+            }
             else if (opt_row == OR_LINK) { link_test_open(); go(TS_LINK); }
             else { rw_open(); go(TS_REWARDS); }
         }
