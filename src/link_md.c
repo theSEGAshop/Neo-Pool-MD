@@ -66,6 +66,10 @@ static bool idle_vt_ok;
 void link_md_idle(void)
 {
     if (!active) { idle_vt_ok = FALSE; return; }
+    if (!SYS_isPAL()) {                                     /* 60 Hz (NTSC): exactly as it has always been */
+        while (!(VDP_STATUS & 8)) link_service(&md_link, 8);   /* bit 3: in vblank */
+        return;
+    }
     u16 polls = 0;
     if (idle_vt_ok && vtimer == idle_vt + 1)
         while (VDP_STATUS & 8) { link_service(&md_link, 8); polls += 8; }   /* still in this frame's own vblank */
