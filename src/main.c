@@ -43,6 +43,7 @@
 #include "items.h"
 #include "demo.h"
 #include "link_md.h"
+#include "tourney.h"
 
 #define snprintf mini_snprintf
 
@@ -83,7 +84,8 @@ static game_t game;              /* every mode; English 8-ball runs in the origi
 static save_t save;              /* profiles, statistics and settings (SRAM) */
 static stats_ctx_t sctx;
 static char seat_name[GM_MAX_PLAYERS][NAME_LEN + 1];
-static const char *names[GM_MAX_PLAYERS] = { seat_name[0], seat_name[1], seat_name[2], seat_name[3] };
+static const char *names[GM_MAX_PLAYERS] = { seat_name[0], seat_name[1], seat_name[2], seat_name[3],
+                                             seat_name[4], seat_name[5], seat_name[6], seat_name[7] };
 static s8 guide_hit = -1;        /* first ball on the human's aim line (the call when nothing is focused) */
 static bool paused;                  /* the pause menu is open: the game is frozen */
 static bool pad6(u16 j);               /* a 6-button pad (read_joy, further down) */
@@ -106,6 +108,10 @@ static profile_t demo_snap[GM_MAX_PLAYERS];   /* the CPU saves at the table as t
  * console; this one plays only its own and applies the other's actions as they come in. */
 static bool netplay;
 static bool net_over;                /* the other console quit or the link was lost: frozen, A/C for the menu */
+/* TOURNAMENT: a game of tourney's current match is on the table (seat 0 its first entrant, seat 1 the
+ * second); tn_match_over once a result has settled the match (then A/C go back to the tournament's table) */
+static bool tn_match_over;
+static u8 tn_seat[2];                 /* the match's two saves (kept: tn_record moves the tournament on) */
 static u16 net_catch_up;             /* frames spent finishing the game after the other console left a finished one */
 static u16 net_wait;                 /* frames our player has been held back waiting for the other console */
 static fx cur_x, cur_y;
@@ -367,6 +373,18 @@ static u16 shrink_tile(u8 id, u8 st) { return numbered ? (u16)(17 + shown_ball(i
 
 #define ATTR_BALL(t) TILE_ATTR_FULL(PAL1, TRUE, FALSE, FALSE, tile_balls + (t))
 #define ATTR_FX(t)   TILE_ATTR_FULL(PAL3, TRUE, FALSE, FALSE, tile_fx + (t))
+/* The aim guide's dots and ghost ball brighten the cloth under them (the highlight operator). On a reward
+ * table or skin the cloth can already be light or busy, and the guide got lost in it; there it is drawn
+ * instead in white with a dark edge (PAL3 colours 13 and 12, unused otherwise) - tile_guide: dot, ghost ring,
+ * small dot in that order, FT_DOT..FT_SMALL. */
+static u16 tile_guide;
+static bool look_cloth;              /* a reward table colour or skin is on the cloth */
+#define ATTR_GUIDE(t) (look_cloth ? TILE_ATTR_FULL(PAL3, TRUE, FALSE, FALSE, tile_guide + (t) - FT_DOT) : ATTR_FX(t))
+static const u32 guide_tiles[3 * 8] = {
+    0x00000000, 0x00000000, 0x00CCCC00, 0x00CDDC00, 0x00CDDC00, 0x00CCCC00, 0x00000000, 0x00000000,   /* dot */
+    0x000DD000, 0x0DDCCDD0, 0x0DC00CD0, 0xDC0000CD, 0xDC0000CD, 0x0DC00CD0, 0x0DDCCDD0, 0x000DD000,   /* ghost */
+    0x00000000, 0x00000000, 0x00CCCC00, 0x00CDDC00, 0x00CDDC00, 0x00CCCC00, 0x00000000, 0x00000000,   /* small */
+};
 
 /* Rolling stripes (numbered set, balls shown as 9-15). Each ball id has its own VRAM tile (tile_roll + id),
  * rewritten from ts_balls_roll (tools/gen_gfx.py gen_balls_roll) when its frame changes: 4 travel axes x 16
@@ -588,7 +606,7 @@ static void guide_draw_front(const guide_t *g, bool fine)
     if (!g->show) return;
     s16 gx = TABLE_LEFT + (s16)((g->gx + 32) >> 6), gy = TABLE_TOP + (s16)((g->gy + 32) >> 6);
     if (g->hit >= 0) {
-        spr_add(gx - 4, gy - 4, ATTR_FX(FT_GHOST));
+        spr_add(gx - 4, gy - 4, ATTR_GUIDE(FT_GHOST));
         /* object ball's line of travel: from the ghost ball centre through the object ball */
         const ball_t *b = &table.balls[(u8)g->hit];
         s32 bx = b->x >> 10, by = b->y >> 10;
@@ -599,7 +617,7 @@ static void guide_draw_front(const guide_t *g, bool fine)
         for (s16 k = 1; k <= n; k++) {
             s32 px = bx + nx * (k * 5) / 6, py = by + ny * (k * 5) / 6;
             if (px < 0 || py < 0 || px > (TABLE_W >> 10) || py > (TABLE_H >> 10)) break;
-            spr_add(TABLE_LEFT + (s16)((px + 32) >> 6) - 4, TABLE_TOP + (s16)((py + 32) >> 6) - 4, ATTR_FX(FT_SMALL));
+            spr_add(TABLE_LEFT + (s16)((px + 32) >> 6) - 4, TABLE_TOP + (s16)((py + 32) >> 6) - 4, ATTR_GUIDE(FT_SMALL));
         }
         /* fine aim: the cue ball's stun line after contact (the tangent line, 90 degrees to the object
          * ball's line, on the aim's side); not drawn for a near full-ball hit, where the cue ball stops */
@@ -609,7 +627,7 @@ static void guide_draw_front(const guide_t *g, bool fine)
             for (s16 k = 1; k <= 3; k++) {
                 s32 px = g->gx + tx * (k * 6) / 5, py = g->gy + ty * (k * 6) / 5;
                 if (px < 0 || py < 0 || px > (TABLE_W >> 10) || py > (TABLE_H >> 10)) break;
-                spr_add(TABLE_LEFT + (s16)((px + 32) >> 6) - 4, TABLE_TOP + (s16)((py + 32) >> 6) - 4, ATTR_FX(FT_SMALL));
+                spr_add(TABLE_LEFT + (s16)((px + 32) >> 6) - 4, TABLE_TOP + (s16)((py + 32) >> 6) - 4, ATTR_GUIDE(FT_SMALL));
             }
         }
     }
@@ -662,7 +680,7 @@ static void guide_draw_dots(const guide_t *g)
             for (; d - start < stop; d += sp) {
                 s32 f = (d - start) >> 6;                         /* px along this part */
                 s32 x = g->pts[i][0] + ((ux * f) >> 8), y = g->pts[i][1] + ((uy * f) >> 8);
-                spr_add(TABLE_LEFT + (s16)((x + 32) >> 6) - 4, TABLE_TOP + (s16)((y + 32) >> 6) - 4, ATTR_FX(FT_DOT));
+                spr_add(TABLE_LEFT + (s16)((x + 32) >> 6) - 4, TABLE_TOP + (s16)((y + 32) >> 6) - 4, ATTR_GUIDE(FT_DOT));
             }
         }
         start += L;
@@ -730,6 +748,7 @@ static void look_apply(u8 id)
     const item_t *it = items_get(id);
     const u8 *p = look_buf, *e = look_buf + it->len;
     if (it->type == IT_CUE || p[0] != ITEM_ART_VERSION) return;   /* made for other table art: left out */
+    if (it->type == IT_TABLE || it->type == IT_SKIN) look_cloth = TRUE;   /* the guide drawn solid on it */
     const u8 ncol = p[1]; p += 2;
     if (p + ncol * 3 > e) return;
     for (u8 k = 0; k < ncol; k++, p += 3) if (p[0] < 16) PAL_setColor(p[0], (u16)(p[1] << 8 | p[2]));
@@ -764,7 +783,7 @@ static u8 random_owned(u8 type, u8 slot)          /* the demo: any of the master
 /* the table and the carpet: the first seat with a save of ours chooses (the demo: the master's, at random) */
 static void looks_apply(void)
 {
-    lk_n = 0; look_used = 0;
+    lk_n = 0; look_used = 0; look_cloth = FALSE;
     if (!items_ok()) return;
     u8 tab = 0, car = 0;
     if (demo) {
@@ -1003,17 +1022,20 @@ static void hud_tile(u16 x, u16 y, u16 attr)
 #define BLANK_ATTR TILE_ATTR_FULL(PAL2, TRUE, FALSE, FALSE, tile_hud)
 
 /* the players along the top row: marker, name, and the mode's status text or remaining-ball icons
- * (2 seats: 20 columns each, as before; 3: 13; 4: 10) */
+ * (2 seats: 20 columns each, as before; 3: 13; 4: 10; 5-8, a linked killer game: 5 - marker, two letters
+ * of the name and the lives) */
 static void hud_seats(void)
 {
     const int n = game_seats(&game);
-    const u16 w = n <= 2 ? 20 : n == 3 ? 13 : 10;
+    const bool eight = n > 4;
+    const u16 w = n <= 2 ? 20 : n == 3 ? 13 : n == 4 ? 10 : 5;
     u16 nw = 4;                                       /* name field: '>' + the longest name */
     for (int p = 0; p < n; p++) { u16 l = 1; while (names[p][l - 1]) l++; if (l > nw) nw = l; }
     if (nw > (n <= 2 ? 9 : 5)) nw = n <= 2 ? 9 : 5;
+    if (eight) nw = 3;
     const phase_t ph = game_phase(&game);
-    for (int p = 0; p < 4; p++) {
-        u16 x = (u16)(1 + p * w);
+    for (int p = 0; p < (eight ? GM_MAX_PLAYERS : 4); p++) {
+        u16 x = (u16)(eight ? p * w : 1 + p * w);
         if (p >= n) { if (n <= 2 && p >= 2) break; if (x < 40) hud_text(x, HUD_TOP, (u16)(x + w <= 40 ? w : 40 - x), "", PAL2); continue; }
         char buf[12], info[12];
         const bool cur = (game_current(&game) == p) && ph != PHASE_FRAME_OVER;
@@ -1022,7 +1044,8 @@ static void hud_seats(void)
         hud_text(x, HUD_TOP, nw, buf, cur ? PAL3 : PAL2);
         uint16_t icons;
         game_seat_info(&game, &table, p, info, sizeof(info), &icons);
-        u16 ix = x + nw + 1, iw = (u16)(w - nw - 1);
+        if (eight && info[0] == 'O') { info[0] = '-'; info[1] = '-'; info[2] = 0; }   /* OUT, in two columns */
+        u16 ix = x + nw + (eight ? 0 : 1), iw = (u16)(w - nw - (eight ? 0 : 1));
         if (ix + iw > 40) iw = (u16)(40 - ix);
         if (!icons) { hud_text(ix, HUD_TOP, iw, info, PAL2); continue; }   /* pads the area with spaces */
         u16 k = 0;
@@ -1198,6 +1221,9 @@ static void draw_hud(void)
     if (demo) { snprintf(demo_help, sizeof demo_help, " DEMO: %s - ANY BUTTON", game_mode_name(game.cfg.mode)); help = demo_help; }
     else if (paused) help = pm_page != PM_NONE ? "" : pause_confirm ? "U/D SELECT  A: OK  B: BACK" : "U/D SELECT  A: OK  START/B: RESUME";
     else if (ph == PHASE_FRAME_OVER && !over_agreed()) help = "WAITING FOR THE OTHER CONSOLE...";  /* LINK PLAY */
+    else if (ph == PHASE_FRAME_OVER && tourney.playing)                       /* TOURNAMENT */
+        help = tn_match_over ? (all_cpu() ? "MATCH OVER - THE TABLE IN A MOMENT" : "MATCH OVER   A: TOURNAMENT TABLE")
+                             : (all_cpu() ? "NEXT GAME IN A MOMENT  C: TABLE" : "A: NEXT GAME   C: TOURNAMENT");
     else if (ph == PHASE_FRAME_OVER) help = all_cpu() ? "NEXT GAME IN A MOMENT  A: NOW  C: TITLE" : "A: NEXT GAME   C: TITLE";
     else if (watching_turn()) {                        /* the other console's player */
         static char wbuf[40];
@@ -1234,23 +1260,52 @@ static void draw_hud(void)
 }
 
 /* message describing the shot that just finished (from the rules engine's results), and the stats */
+/* LINK PLAY: the end-of-game message (the winner) waits until both consoles agree on the result, like the
+ * A/C prompt; net_play_frame shows it (and plays the win sound) then */
+static char held_msg[41];
+static bool msg_held;
+
 static void shot_message(void)
 {
     char buf[41];
     game_shot_message(&game, names, buf, sizeof(buf));
+    if (netplay && game_phase(&game) == PHASE_FRAME_OVER && !over_agreed()) {
+        memcpy(held_msg, buf, sizeof held_msg);
+        msg_held = TRUE;
+        set_msg("");
+        return;
+    }
     if (game_phase(&game) == PHASE_FRAME_OVER) sfx_win();
     else if (game.last_foul || (game.last_flags & GL_LIFE)) sfx_foul();
     set_msg(buf);
 }
+
+/* The statistics are kept in memory during a game and written once, at its end: when the next game starts
+ * (act_next: A, the all-CPU auto-next, or the host's NEXT on the link), when the game is left for the title
+ * (back_to_title: C, a pause-menu quit, A after the link closed) and between demo games. Every profile in the
+ * game is in the one save record, so that is one write however many there are. A console switched off
+ * mid-game loses that game (as the settings changed in its pause menu, which go with the same write). */
+
+/* every save carries the tournament as it stands (save_t.tn), so it can be finished another day */
+static void tourney_to_save(save_t *s) { s->tn = tourney; s->tn.playing = FALSE; }
 
 static void stats_after_shot(void)
 {
     stats_shot(&save, &sctx, &game);
     if (game_phase(&game) == PHASE_FRAME_OVER) {
         stats_game_end(&save, &sctx, &game);
-        save_write(&save);
-    } else if (!demo && game.last_shooter < GM_MAX_PLAYERS && sctx.profile[(u8)game.last_shooter] >= 0)
-        save_write(&save);              /* a profile's shot: kept even if the console is switched off mid-game */
+        if (tourney.playing) {
+            tn_match_over = tn_record(&tourney, game_winner(&game) == 0);
+            if (tn_over(&tourney)) {                   /* it's won: every entrant's TOURNAMENTS line */
+                for (u8 i = 0; i < tourney.n; i++) {
+                    profile_t *pr = &save.prof[tourney.ent[i]];
+                    if (pr->used && pr->tourney_played < 255) pr->tourney_played++;
+                }
+                profile_t *ch = &save.prof[tourney.ent[tourney.champion]];
+                if (ch->used && ch->tourney_won < 0xFFFF) ch->tourney_won++;
+            }
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ graphics init */
@@ -1270,6 +1325,7 @@ static void load_graphics(void)
     group_colours = game.cfg.mode == GM_CUTTHROAT;
     tile_balls = numbered ? tile_balls_us : tile_balls_en;
     tile_fx = idx;    VDP_loadTileSet(&ts_fx, tile_fx, DMA);   idx += ts_fx.numTile;
+    tile_guide = idx; VDP_loadTileData(guide_tiles, tile_guide, 3, DMA); idx += 3;   /* the guide on reward cloth */
     tile_hud = idx;   VDP_loadTileSet(&ts_hud, tile_hud, DMA); idx += ts_hud.numTile;
     tile_roll = idx;  idx += NUM_BALLS;                        /* filled by roll_update */
     for (u8 id = 0; id < NUM_BALLS; id++) roll_shown[id] = 0xFFFF;
@@ -1296,6 +1352,8 @@ static void load_graphics(void)
     PAL_setPalette(PAL1, numbered ? pal_balls_us.data : pal_balls.data, DMA);
     PAL_setPalette(PAL2, pal_hud.data, DMA);
     PAL_setPalette(PAL3, pal_fx.data, DMA);
+    PAL_setColor(3 * 16 + 12, RGB24_TO_VDPCOLOR(0x202020));   /* the guide on reward cloth: dark edge */
+    PAL_setColor(3 * 16 + 13, RGB24_TO_VDPCOLOR(0xEEEEEE));   /* ... and white */
 
     VDP_resetSprites();
     spr_n = 0;
@@ -1441,7 +1499,9 @@ static int8_t seat_save(int p)
 {
     if (p < 0 || p >= GM_MAX_PLAYERS || p >= game_seats(&game)) return -1;
     if (netplay && !net_seat_local(&md_net, p)) return -1;        /* the other console's: its own stats */
-    u8 s = netplay ? md_net.seat[p].save : demo ? demo_g.seat[p] : save.seat_profile[p];
+    u8 s = netplay ? md_net.seat[p].save : demo ? demo_g.seat[p] :
+           tourney.playing ? (p < 2 ? tn_seat[p] : 0xFF) :
+           p < GM_LOCAL_PLAYERS ? save.seat_profile[p] : 0xFF;
     if (s >= NUM_PROFILES || !save.prof[s].used) return -1;
     return (save.prof[s].kind == PK_CPU) == (bool)game_seat_cpu(&game, p) ? (int8_t)s : -1;
 }
@@ -1473,6 +1533,7 @@ static void set_names(void)
 
 static void new_frame(void)
 {
+    msg_held = FALSE;
     game_new_frame(&game, &table, breaker);
     int8_t sp[GM_MAX_PLAYERS];
     for (int i = 0; i < GM_MAX_PLAYERS; i++) sp[i] = seat_save(i);
@@ -1494,7 +1555,16 @@ static void start_match(void)
     idle_frames = 0;
     game_config_t net_cfg;
     if (netplay) net_game_config(&md_net, &net_cfg);  /* the host's mode and rules, CPU seats marked */
-    game_init(&game, netplay ? &net_cfg : demo ? &demo_g.cfg : &save.cfg[save.mode]);
+    else if (tourney.playing && tn_current_match(&tourney)) {   /* a tournament match: its mode's rules, 2 seats */
+        const tn_match_t *m = tn_current_match(&tourney);
+        net_cfg = save.cfg[tourney.mode];
+        net_cfg.mode = tourney.mode;
+        net_cfg.players = 2;
+        tn_seat[0] = tourney.ent[m->a]; tn_seat[1] = tourney.ent[m->b];
+        net_cfg.cpu_mask = (u8)((save.prof[tn_seat[0]].kind == PK_CPU ? 1 : 0) | (save.prof[tn_seat[1]].kind == PK_CPU ? 2 : 0));
+        tn_match_over = FALSE;
+    } else tourney.playing = FALSE;
+    game_init(&game, netplay || tourney.playing ? &net_cfg : demo ? &demo_g.cfg : &save.cfg[save.mode]);
     for (int p = 0; p < GM_MAX_PLAYERS; p++) {         /* a CPU save plays at its own level */
         const int8_t s = seat_save(p);
         if (s >= 0 && save.prof[s].kind == PK_CPU) game.cpu_seat_level[p] = (int8_t)save.prof[s].cpu_level;
@@ -1536,9 +1606,10 @@ static void back_to_title(void)
         net_close(&md_net); link_md_close();
         netplay = FALSE; net_over = FALSE;
     }
-    app = APP_SETUP;
-    idle_frames = 0;
+    app = APP_SETUP;                                  /* a tournament game: title_enter shows its table (a game */
+    idle_frames = 0;                                  /* left unfinished is not a result: the match carries on) */
     title_enter();
+    tourney.playing = FALSE;
     music_title();
     set_msg("");
 }
@@ -1576,6 +1647,7 @@ static void demo_begin(void)
 static void demo_end(void)
 {
     demo_forget();
+    if (game_phase(&game) == PHASE_FRAME_OVER) save_write(&save);   /* a finished demo game's statistics */
     demo = FALSE;
     paused = FALSE; start_held = 0;
     app = APP_SETUP;
@@ -1590,7 +1662,7 @@ static void demo_end(void)
 static void demo_tick(void)
 {
     if (game_phase(&game) == PHASE_FRAME_OVER) {
-        if (++demo_wait >= demo_secs(DEMO_RESULT_SECONDS)) demo_next();
+        if (++demo_wait >= demo_secs(DEMO_RESULT_SECONDS)) { save_write(&save); demo_next(); }   /* its stats */
     } else if (++demo_frames >= demo_secs(DEMO_GAME_MAX_SECONDS)) {
         demo_forget();
         demo_next();
@@ -1679,6 +1751,7 @@ static void act_choose(u8 grp)
 
 static void act_next(void)
 {
+    save_write(&save);                                 /* the game just finished (see stats_after_shot) */
     breaker = (u8)((breaker + 1) % game_seats(&game));   /* players take turns to break */
     new_frame();
     net_send(NA_NEXT, -1, -1, 0, 0, 0, 0, 0, 0);
@@ -1949,6 +2022,17 @@ static void pm_draw(void)
         const int n = game_seats(&game);
         for (int p = 0; p < n && p < GM_MAX_PLAYERS; p++) {
             char t[MW + 1], dev[24];
+            if (n > 4) {                               /* 5-8 seats: one line each, name and pad */
+                char nm[6];
+                u16 k = 0;
+                for (; k < 5 && names[p][k]; k++) nm[k] = names[p][k];
+                for (; k < 5; k++) nm[k] = ' ';
+                nm[5] = 0;
+                pad_name(p, dev, sizeof dev);
+                snprintf(t, sizeof t, "%c%s %s", game_current(&game) == p ? '>' : ' ', nm, dev);
+                pause_text(MX + 1, (u16)(MY + 2 + p), t, game_current(&game) == p);
+                continue;
+            }
             snprintf(t, sizeof t, "%c%s", game_current(&game) == p ? '>' : ' ', names[p]);
             pause_text(MX + 2, (u16)(MY + 2 + p * 2), t, game_current(&game) == p);
             pad_name(p, dev, sizeof dev);
@@ -2012,7 +2096,7 @@ static void pm_open(void) { pm_page = PM_MUSIC; pm_row = 0; pm_dirty = FALSE; pm
 
 static void pm_leave(void)                         /* back to the pause menu */
 {
-    if (pm_dirty) { save_write(&save); pm_dirty = FALSE; }
+    pm_dirty = FALSE;                                  /* saved with the game, at its end (stats_after_shot) */
     pm_page = PM_NONE;
     pm_restore();
 }
@@ -2142,6 +2226,10 @@ static void play_input(u16 pad, u16 pressed)
         return;
     }
     if (ph == PHASE_FRAME_OVER) {
+        if (tourney.playing && tn_match_over) {       /* TOURNAMENT: the match is decided - its table */
+            if (pressed & (K_A | K_C | K_START)) { sfx_ui(UI_SELECT); back_to_title(); }
+            return;
+        }
         if (!over_agreed()) return;                   /* LINK PLAY: not until both consoles agree on the result */
         if (pressed & (K_A | K_START)) {
             if (netplay && !md_net.host) { set_msg(" THE HOST STARTS THE NEXT FRAME"); return; }
@@ -2376,6 +2464,7 @@ static void auto_next(void)
     if (++over_frames < demo_secs(AUTO_NEXT_SECONDS)) return;
     over_frames = 0;
     sfx_ui(UI_SELECT);
+    if (tourney.playing && tn_match_over) { back_to_title(); return; }   /* a CPU v CPU match: on to the table */
     act_next();
 }
 
@@ -2450,6 +2539,10 @@ static void aim_watch(void)
 static void app_init(void)
 {
     save_load(&save);                                  /* profiles, stats, last settings (blank SRAM: defaults) */
+    tourney = save.tn;                                 /* a tournament left part-way: carried on from its table */
+    tourney.playing = FALSE;
+    if (tourney.on && (tourney.n < 2 || tourney.n > TN_MAX || tourney.nm > TN_MATCHES || tourney.cur > tourney.nm)) tourney.on = FALSE;
+    save_before_write = tourney_to_save;
     items_open();                                      /* reward items, after the saves (src/items.h) */
     game_init(&game, &save.cfg[GM_ENGLISH]);
     app = APP_SETUP;
@@ -2474,6 +2567,7 @@ static void app_init(void)
 static void net_play_frame(void)
 {
     net_frame(&md_net);
+    if (msg_held && over_agreed()) { msg_held = FALSE; set_msg(held_msg); sfx_win(); }   /* both agree: the result */
     /* The other console left after the game had finished there (its player went to the title from the end of
        the game), while this one is still playing out the last shot or about to apply it: carry on here until
        the game ends too, so the result counts on both, then say they left. The link may drop in the meantime

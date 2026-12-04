@@ -131,8 +131,8 @@ static void draw_sprites(const SplFrame *fr, bool rewinding, u16 rw_i, u16 g)
             spr((s16)(tx + spl_stick[i].dx), (s16)(ty + spl_stick[i].dy), spl_stick[i].w, 1, SPR_ATTR(PAL3, spl_stick[i].tile));
     }
     /* balls, the highest (front-most in the list) first */
-    u8 order[9], n = 0;
-    for (u8 b = 0; b < 9; b++) {
+    u8 order[SPL_BALLS], n = 0;
+    for (u8 b = 0; b < SPL_BALLS; b++) {
         if (!fr->ball[b].r) continue;
         u8 j = n++;
         while (j && fr->ball[order[j - 1]].z < fr->ball[b].z) { order[j] = order[j - 1]; j--; }
@@ -143,7 +143,7 @@ static void draw_sprites(const SplFrame *fr, bool rewinding, u16 rw_i, u16 g)
         const u16 d = spl_ball_spr[order[k] * 12 + b->r];
         if (d == 0xFFFF) continue;
         const u16 sz = d >> 12, half = (u16)(sz * 4);
-        const u16 pal = (order[k] == 0 || order[k] == 8) ? PAL3 : PAL1;
+        const u16 pal = (order[k] == 0 || order[k] == SPL_BALLS - 1) ? PAL3 : PAL1;   /* cue, 8-ball */
         spr((s16)(b->x - half), (s16)(b->y - b->z - half), sz, sz, SPR_ATTR(pal, d & 0x0FFF));
     }
     if (fr->words & 8)                                                      /* where the o will land */

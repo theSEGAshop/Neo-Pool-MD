@@ -110,12 +110,13 @@ def timeline():
     tx, ty = tx / tl, ty / tl
     POCK = hitf + 20; SPIT0 = POCK + 26; SPIT1 = SPIT0 + 40
     ev['pocket'] = round(POCK); ev['spit'] = round(SPIT0); ev['land'] = round(SPIT1)
-    PP = [(160.0, 9.0), (308.0, 12.0), (308.0, 212.0), (160.0, 215.0), (12.0, 212.0), (12.0, 12.0), (160.0, 9.0)]
+    PP = [(160.0, 9.0), (308.0, 12.0), (308.0, 212.0), (160.0, 215.0), (12.0, 212.0), (12.0, 12.0), (160.0, 9.0),
+          (308.0, 12.0)]
     PAR0 = round(SPIT1) + 16
     parade = []
-    for kk in range(7):
+    for kk in range(len(PRESENTS)):                # one ball a letter of PRESENTS, landing left to right
         f0 = PAR0 + kk * 8
-        parade.append(dict(id=kk + 1, f0=f0, f1=f0 + 26, sx=PP[kk][0], sy=PP[kk][1], tx=160 + (kk - 3) * 22, ty=152))
+        parade.append(dict(id=kk + 1, f0=f0, f1=f0 + 26, sx=PP[kk][0], sy=PP[kk][1], tx=160 + (kk - 3.5) * 22, ty=152))
         ev['erupt%d' % kk] = f0; ev['rail_land%d' % kk] = f0 + 26
     WAVE = parade[-1]['f1'] + 12
     SHINE = WAVE + 16
@@ -171,7 +172,7 @@ def timeline():
             if u >= 1:
                 t = g - SPIT1; z = max(0.0, 8 * math.exp(-t / 9) * abs(math.sin(t * 0.33)))
             e = (x, y, z, sc, 1)
-        fr['eight'] = (e[0], e[1], e[2], max(4, min(11, round(8 * e[3]))) if e[4] else 0, 8)
+        fr['eight'] = (e[0], e[1], e[2], max(4, min(11, round(8 * e[3]))) if e[4] else 0, EIGHT_ID)
         # the parade
         par = []
         for kk, p in enumerate(parade):
@@ -321,12 +322,7 @@ def logo_layer(base):
                     wid[y][x] = w
     pw = len(PRESENTS) * 6 - 1
     px0 = 160 - (pw >> 1)
-    for i, ch in enumerate(PRESENTS):
-        for r, row in enumerate(SMALL[ch]):
-            for c, v in enumerate(row):
-                if v == '#':
-                    x, y = px0 + i * 6 + c, PRESENTS_Y + r
-                    lay[y][x] = 15; wid[y][x] = 3
+    # (the small PRESENTS text under the balls was taken out 2026-12-04: the balls carry the letters)
     return lay, wid, px0
 
 MASK_W = (W - LX + 7) // 8
@@ -429,6 +425,31 @@ def ball_image(rad, bid, S):
                 if v == '#': img[gy + j][gx + i] = 1
     return img
 
+EIGHT_ID = 9                         # sprite table row of the 8-ball (1-8: the PRESENTS balls)
+
+def parade_image(rad, kk, S):
+    """PRESENTS ball kk: colours 1-7 in turn (the eighth a yellow stripe, as there is no eighth colour), with
+    a white spot carrying its letter once it is big enough to read (radius 7 and 8)"""
+    col = kk % 7 + 1
+    img = ball_image(rad, col, S)
+    cx = cy = S / 2
+    if kk >= 7:                                       # stripe: white caps above and below the band
+        for y in range(S):
+            for x in range(S):
+                dy = (y + 0.5 - cy) / rad
+                if img[y][x] and abs(dy) > 0.5: img[y][x] = 15
+    if rad >= 7:
+        dr = rad * 0.66
+        for y in range(S):
+            for x in range(S):
+                if img[y][x] and (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 < dr * dr: img[y][x] = 15
+        g = SMALL[PRESENTS[kk]]
+        x0, y0 = int(cx - 2.5), int(cy - 3.5)
+        for j, row in enumerate(g):
+            for i, v in enumerate(row):
+                if v == '#': img[y0 + j][x0 + i] = col * 2
+    return img
+
 def sprite_tiles(img, wt, ht):
     """column-major tile order, as the VDP expects for a multi-tile sprite"""
     out = []
@@ -442,11 +463,12 @@ def build_sprites(u):
     def put(tiles):
         i = len(pool); pool.extend(tiles); return i
     ball = {}                       # (id, r) -> (tile, size)
-    for bid in range(9):
-        radii = [8] if bid == 0 else range(4, 12) if bid == 8 else range(4, 9)
+    for bid in range(EIGHT_ID + 1):
+        radii = [8] if bid == 0 else range(4, 12) if bid == EIGHT_ID else range(4, 9)
         for rad in radii:
             S = 16 if rad <= 8 else 24
-            ball[(bid, rad)] = (put(sprite_tiles(ball_image(rad, bid, S), S // 8, S // 8)), S // 8)
+            img = ball_image(rad, bid, S) if bid == 0 else ball_image(rad, 8, S) if bid == EIGHT_ID else parade_image(rad, bid - 1, S)
+            ball[(bid, rad)] = (put(sprite_tiles(img, S // 8, S // 8)), S // 8)
     shadow = []                     # (tile, w tiles, h tiles): as narrow as each size allows (pixels per line)
     for ax in range(5, 17):
         ay = (ax - 1) * 0.6 + 1
@@ -696,8 +718,8 @@ def jingle(T, mx):
         fm(ld, m(n), 40, 'brass', 0.58, r=(n == 'C5'))
     fm(ld + 6, m('D6'), 30, 'bell', 0.5, r=False)
     fm(ld, m('C3'), 40, 'bass', 1.0)
-    up = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'E6']
-    for k in range(7):
+    up = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'E6', 'G6']
+    for k in range(len(up)):
         f0 = ev['erupt%d' % k]; f1 = ev['rail_land%d' % k]
         mx.tone(f0, m('C5') + 2 * k, [10, 9, 9, 10, 11, 12, 13, 14])
         mx.noise(f0, [11, 12, 13, 14], rate=0)
@@ -706,8 +728,8 @@ def jingle(T, mx):
     for k, n in enumerate(['F2', 'G2', 'A2', 'B2', 'C3']):
         fm(pf + k * 16, m(n), 12, 'bass', 0.9)
     w = ev['wave']
-    for k in range(7):
-        fm(w + k * 4, m(['G5', 'A5', 'C6', 'D6', 'E6', 'G6', 'C7'][k]), 3, 'bell', 0.45)
+    for k in range(8):
+        fm(w + k * 4, m(['G5', 'A5', 'C6', 'D6', 'E6', 'G6', 'A6', 'C7'][k]), 3, 'bell', 0.45)
     ec = w + 28
     for n in ['E4', 'G4', 'B4', 'D5']:
         fm(ec, m(n), 90, 'pad', 0.5, r=False)
@@ -783,11 +805,11 @@ def main():
            '/* sprites (tile offsets from the sprite tile base, column-major multi-tile sprites) */',
            c_u32('spl_spr_tiles', spr)]
     bt = []
-    for bid in range(9):
+    for bid in range(EIGHT_ID + 1):
         for rad in range(12):
             t = ball.get((bid, rad))
             bt.append(0xFFFF if t is None else (t[0] | (t[1] << 12)))
-    out.append('/* [id 0 cue, 1-7, 8][radius 0-11]: tile | size (2 = 16x16, 3 = 24x24) << 12, 0xFFFF none */')
+    out.append('/* [id 0 cue, 1-8 the PRESENTS balls, 9 the 8-ball][radius 0-11]: tile | size (2 = 16x16, 3 = 24x24) << 12, 0xFFFF none */')
     out.append(c_arr('u16', 'spl_ball_spr', bt, 12, '0x%04X'))
     out.append('/* ball shadows (shadow operator) by half-width 5..16 px: tile | (w tiles - 1) << 12 | (h tiles - 1) << 14 */')
     out.append(c_arr('u16', 'spl_shadow_spr', [t | ((w - 1) << 12) | ((h - 1) << 14) for t, w, h in shadow], 12, '0x%04X'))
@@ -800,8 +822,9 @@ def main():
     out.append('#define SPL_STICK_UY256 %d' % round(uy * 256))
     out.append('')
     out.append('typedef struct { s16 x, y; u8 z, r; } SplBall;          /* centre, height, radius (0 = hidden) */')
+    out.append('#define SPL_BALLS %d             /* 0 cue, 1-8 the PRESENTS balls, 9 the 8-ball */' % (EIGHT_ID + 1))
     out.append('typedef struct {')
-    out.append('    SplBall ball[9];        /* 0 cue, 1-7 the eruption, 8 the 8-ball */')
+    out.append('    SplBall ball[SPL_BALLS];')
     out.append('    u8 lamp, dim;           /* 0-7 */')
     out.append('    u8 words;               /* bits 0-2 lit words, 3 the o ring, 4 its phase */')
     out.append('    u8 presents;            /* PRESENTS letters shown */')

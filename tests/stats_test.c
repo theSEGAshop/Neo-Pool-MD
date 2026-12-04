@@ -40,6 +40,19 @@ int main(void)
     S.prof[0].shots = 2000;
     CHECK(save_write(&S), "second write");
     CHECK(save_load(&L) && L.prof[0].shots == 2000 && L.seq == seq1 + 1, "newest copy wins");
+    /* a tournament part-way through comes back with the save (save_t.tn), and fits the bank */
+    {
+        const uint8_t ent[5] = { 0, 3, 4, 7, 9 };
+        tn_start(&S.tn, GM_NINE, TN_KNOCKOUT, 3, 5, ent);
+        tn_record(&S.tn, true); tn_record(&S.tn, false);
+        S.prof[0].tourney_won = 2; S.prof[0].tourney_played = 5;
+        CHECK(save_write(&S) && save_load(&L), "tournament: written and read back");
+        CHECK(L.tn.on && L.tn.n == 5 && L.tn.nm == S.tn.nm && L.tn.m[0].wa == 1 && L.tn.m[0].wb == 1 &&
+              memcmp(&L.tn, &S.tn, sizeof L.tn) == 0, "tournament: the bracket and scores kept");
+        CHECK(L.prof[0].tourney_won == 2 && L.prof[0].tourney_played == 5, "tournament stats kept");
+        CHECK(sizeof(save_t) + 256 <= SAVE_BANK_SIZE, "room to spare in the bank (%u of %u)", (unsigned)sizeof(save_t), SAVE_BANK_SIZE);
+        memset(&S.tn, 0, sizeof S.tn);
+    }
     CHECK(memcmp(sram, sram + SAVE_BANK_SIZE, 16) != 0, "the two writes went to different banks");
 
     S.prof[0].shots = 3000;

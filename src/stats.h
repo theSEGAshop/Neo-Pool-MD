@@ -9,12 +9,13 @@
 #define STATS_H
 
 #include "modes.h"
+#include "tourney.h"
 
 #define NUM_PROFILES 10
 #define NAME_LEN     8
 #define SAVE_MAGIC   0x4E505356u      /* "NPSV" */
-#define SAVE_VERSION 4        /* 3: 10 saves, CPU saves, passcodes, the master save; 4: ranking record
-                                 (older saves start fresh) */
+#define SAVE_VERSION 5        /* 3: 10 saves, CPU saves, passcodes, the master save; 4: ranking record;
+                                 5: a tournament in progress, tournament stats (older saves start fresh) */
 #define RANK_MIN     5        /* ranked games a save needs before it gets a place in the rankings */
 #define SETTINGS_REV 1   /* in the header's pad: older saves get the current mode defaults once (profiles kept) */
 #define SAVE_BANK_SIZE 0x1000         /* bytes per bank (SRAM offsets 0 and 0x1000) */
@@ -43,12 +44,13 @@ typedef struct {
     uint16_t cpu_won[CPU_LEVELS], cpu_lost[CPU_LEVELS]; /* against the computer, per level */
     uint16_t pushouts, games_vs_humans;
     uint16_t abandoned;               /* games quit from the pause menu after the break: not played/won/lost */
-    uint8_t  no_demo, pad_a;          /* CPU saves: 1 = kept out of the attract demo's games (0, in them, by default) */
+    uint8_t  no_demo, tourney_played; /* no_demo: CPU saves kept out of the attract demo's games (0, in them);
+                                         tourney_played: tournaments finished as an entrant (up to 255) */
     uint8_t  it_table, it_cue, it_carpet, pad_it;   /* the reward items this save uses (src/items.h; 0 = the game's own) */
     uint16_t rank_played, rank_won;   /* ranked games: finished games with at least one other save at the table
                                          (a person or a CPU save); the rankings are by their win percentage */
-    uint16_t link_played, link_won, link_lost, pad_l;   /* finished link-cable / online games (any mode);
-                                         a disconnect is not a game */
+    uint16_t link_played, link_won, link_lost, tourney_won;   /* finished link-cable / online games (any mode;
+                                         a disconnect is not a game); tournaments won */
     uint8_t  cpu_level;               /* CPU saves: 0 beginner, 1 easy, 2 normal, 3 pro */
     cpu_learn_t learn;                /* CPU saves: what it has learned from its shot tests (cpu.h) */
     uint8_t  pass_len, pass[PASS_MAX];   /* passcode (PB_ symbols): needed to edit or erase the save */
@@ -70,12 +72,13 @@ typedef struct {
     uint32_t magic;
     uint16_t version, seq, size, pad;
     /* settings remembered between sessions */
-    uint8_t  mode, master, seat_profile[GM_MAX_PLAYERS], intro_seen, pad2;  /* master: slot of the first save made
+    uint8_t  mode, master, seat_profile[GM_LOCAL_PLAYERS], intro_seen, pad2;  /* master: slot of the first save made
                                          (0xFF none): its passcode deletes other saves and wipes them all.
                                          intro_seen: the how-saves-work screen has been read (shown once) */
     game_config_t cfg[GM_COUNT];
     profile_t prof[NUM_PROFILES];
     music_cfg_t mus;
+    tourney_t tn;                     /* a tournament in progress (on = 0: none), kept between sittings */
     uint16_t checksum, pad3;
 } save_t;
 
@@ -88,6 +91,7 @@ void np_sram_write(uint16_t off, const uint8_t *src, uint16_t n);
 void save_defaults(save_t *s);
 bool save_load(save_t *s);            /* false: no good copy (defaults loaded) */
 bool save_write(save_t *s);           /* bumps seq, writes the older bank, verifies */
+extern void (*save_before_write)(save_t *s);   /* the front end's last word before a write (the tournament) */
 extern uint16_t save_flash;           /* frames left to show SAVING... (every write sets it; the main loop counts down) */
 #define SAVE_FLASH_FRAMES 60
 uint16_t save_checksum(const save_t *s);
