@@ -46,10 +46,23 @@ void link_md_close(void)
 
 bool link_md_active(void) { return active; }
 
+/* The link gets the rest of the frame: from the end of the frame's work to the next vblank, which is where
+ * SYS_doVBlankProcess picks up. If the work finished inside the vblank that started this frame (a light screen
+ * like the LINK PLAY lobby; a 50 Hz console's vblank is 89 lines, 5.7 ms, against 38 lines on 60 Hz), the link
+ * gets that vblank too and then the whole display - before this, it got nothing on such frames and two PAL
+ * consoles never connected. vtimer counts vblanks (SGDK's vint): one more than at our last return means this
+ * is the frame right after it; more than that, the frame's work ran past a vblank, so we're in a later one
+ * and simply carry on to the next vblank as before (no frame is dropped for the link). */
+static u32 idle_vt;
+static bool idle_vt_ok;
+
 void link_md_idle(void)
 {
-    if (!active) return;
+    if (!active) { idle_vt_ok = FALSE; return; }
+    if (idle_vt_ok && vtimer == idle_vt + 1)
+        while (VDP_STATUS & 8) link_service(&md_link, 8);  /* still in this frame's own vblank */
     while (!(VDP_STATUS & 8)) link_service(&md_link, 8);   /* bit 3: in vblank */
+    idle_vt = vtimer; idle_vt_ok = TRUE;
 }
 
 uint8_t link_md_lines(void) { return md_read(0); }
