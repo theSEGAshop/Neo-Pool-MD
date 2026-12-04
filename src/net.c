@@ -202,6 +202,14 @@ static void compare(net_t *t)
     else { t->resync_wait = true; t->stage_got = 0; t->state_ready = false; }
 }
 
+/* both consoles have played out the same action and compared their checksums (same result: they agree on
+ * the game, so on its winner), and no resync is under way */
+bool net_agreed(const net_t *t)
+{
+    return t->st == NS_PLAY && t->settled && t->peer_has && t->peer_ev == t->ev && t->checked_ev == t->ev &&
+           !t->resync_wait && !t->want_state;
+}
+
 bool net_can_act(const net_t *t)
 {
     return t->st == NS_PLAY && !t->lost && !t->peer_quit && t->settled && t->peer_has && t->peer_ev == t->ev &&

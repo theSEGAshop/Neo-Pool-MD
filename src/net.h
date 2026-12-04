@@ -119,6 +119,7 @@ void net_send_pause(net_t *t, bool paused);
  * latest for the action now being played (returns its length once per new message, else 0) */
 void net_send_aim(net_t *t, const uint8_t *p, uint8_t n);
 uint8_t net_aim(net_t *t, uint8_t *p);
+bool net_agreed(const net_t *t);     /* both have played out the last action and their checksums match */
 void net_send_quit(net_t *t);
 void net_send_quit_done(net_t *t);   /* quit after the game finished: the other may still be playing out the end */
 

@@ -1036,6 +1036,10 @@ static void hud_seats(void)
  * re-formatting and comparing every field (and the legal-ball ranking) each frame. Ball positions only
  * matter for the "BALL n/m" ranking, which is only shown while aiming, when nothing moves but the cue ball
  * after a placement. */
+/* LINK PLAY: both consoles have finished the last shot and agree on the result (always true off the link,
+ * and once the link game is over - the other console left - its own message takes over) */
+static bool over_agreed(void) { return !netplay || net_over || net_agreed(&md_net); }
+
 typedef struct {
     fx cue_x, cue_y;                             /* only while aiming (0 otherwise) */
     u16 onmask, msg_serial, hud_serial;
@@ -1067,7 +1071,7 @@ static bool hud_unchanged(void)
     k.app = (u8)app; k.quit = (u8)(paused | (pause_confirm << 1) | (pause_row << 2) | (pm_page << 4)); k.power = power; k.focus_id = focus_id;
     k.fine = fine_aim;
     k.elev = shown_human_aim() ? elev : 0; k.held = held_bc;
-    k.moving = game_phase(&game) == PHASE_MOVING;
+    k.moving = (u8)((game_phase(&game) == PHASE_MOVING) | (over_agreed() << 1));
     k.callp = called_pocket();
     k.choose = (u8)(game_choosing(&game) ? 0x80 | choose_sel : 0);
     bool same = same_words(&k, &hud_key_prev, sizeof k);
@@ -1184,6 +1188,7 @@ static void draw_hud(void)
     static char demo_help[40];
     if (demo) { snprintf(demo_help, sizeof demo_help, " DEMO: %s - ANY BUTTON", game_mode_name(game.cfg.mode)); help = demo_help; }
     else if (paused) help = pm_page != PM_NONE ? "" : pause_confirm ? "U/D SELECT  A: OK  B: BACK" : "U/D SELECT  A: OK  START/B: RESUME";
+    else if (ph == PHASE_FRAME_OVER && !over_agreed()) help = "WAITING FOR THE OTHER CONSOLE...";  /* LINK PLAY */
     else if (ph == PHASE_FRAME_OVER) help = all_cpu() ? "NEXT GAME IN A MOMENT  A: NOW  C: TITLE" : "A: NEXT GAME   C: TITLE";
     else if (watching_turn()) {                        /* the other console's player */
         static char wbuf[40];
@@ -2126,6 +2131,7 @@ static void play_input(u16 pad, u16 pressed)
         return;
     }
     if (ph == PHASE_FRAME_OVER) {
+        if (!over_agreed()) return;                   /* LINK PLAY: not until both consoles agree on the result */
         if (pressed & (K_A | K_START)) {
             if (netplay && !md_net.host) { set_msg(" THE HOST STARTS THE NEXT FRAME"); return; }
             if (netplay && !net_can_act(&md_net)) return;
