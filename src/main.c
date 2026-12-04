@@ -1512,6 +1512,9 @@ static void back_to_title(void)
             for (u16 k = 0; k < 120 && link_connected(&md_link) && (md_net.qn || !link_can_send(&md_link)); k++) {
                 net_frame(&md_net); link_md_idle(); SYS_doVBlankProcess();   /* at most 2 seconds */
             }
+            /* acked = in the other console's link buffer; keep the link up a few frames more so its game reads
+               the QUIT (and says the right thing) before the link goes */
+            for (u16 k = 0; k < 10 && link_connected(&md_link); k++) { net_frame(&md_net); link_md_idle(); SYS_doVBlankProcess(); }
         }
         net_close(&md_net); link_md_close();
         netplay = FALSE; net_over = FALSE;
@@ -2467,9 +2470,10 @@ static void net_play_frame(void)
     if (!net_over && (md_net.lost || md_net.peer_quit)) {
         net_over = TRUE;
         if (paused) pause_close();
-        set_msg(md_net.lost ? " LINK LOST - NOT COUNTED. A: MENU" :
-                game_phase(&game) == PHASE_FRAME_OVER ? " THE OTHER CONSOLE LEFT. A: MENU" :
-                " THE OTHER CONSOLE QUIT - NOT COUNTED. A: MENU");
+        /* a finished game was counted when it ended (stats_after_shot), whatever happens to the link after */
+        set_msg(game_phase(&game) == PHASE_FRAME_OVER ? (md_net.peer_quit ? " THE OTHER CONSOLE LEFT. A: MENU"
+                                                                           : " LINK CLOSED - GAME COUNTED. A: MENU") :
+                md_net.lost ? " LINK LOST - NOT COUNTED. A: MENU" : " THE OTHER CONSOLE QUIT - NOT COUNTED. A: MENU");
         return;
     }
     if (net_need_state(&md_net)) {
