@@ -826,18 +826,17 @@ static fx cue_bx, cue_by;          /* the cue ball when it was last aimed at */
 static s16 cue_pull;               /* the draw-back for the power, px */
 static u8 cue_strike;              /* frames left of the strike after a shot */
 
-static void draw_cue(bool want)
+/* want: the cue on show, aimed along (dx, dy) (a unit vector, towards the ball) and drawn back pull px */
+static void draw_cue(bool want, fx dx, fx dy, s16 pull)
 {
     if (want && cue_out >= CUE_GONE && !cue_strike) {          /* about to slide in: the shooter's own cue */
         const int8_t sv = seat_save(game_current(&game));
         cue_use(sv >= 0 ? save.prof[sv].it_cue : 0);
     }
     if (want) {
-        fx dx, dy;
-        aim16_dir(aim16, &dx, &dy);
         cue_ux = -dx; cue_uy = -dy;
         cue_bx = table.balls[BALL_CUE].x; cue_by = table.balls[BALL_CUE].y;
-        cue_pull = (s16)(2 + power * 16 / POWER_STEPS);
+        cue_pull = pull;
     }
     s16 gap;                                             /* px from the ball's centre to the tip */
     if (cue_strike) {                                    /* the jab: the tip goes into the ball */
@@ -888,8 +887,29 @@ static void draw_sprites(void)
         spin_strike(&side, &top);                             /* miscue circle (0.5 R) is 6 px out        */
         spr_add(bx - 4 + (s16)((side * 12 + 0x8000) >> 16), by - 4 - (s16)((top * 12 + 0x8000) >> 16), ATTR_BALL(BT_SPINDOT));
     }
-    /* the cue stick: over the balls, in fine aim (and its strike and slide away after a shot) */
-    draw_cue(playing && phase == PHASE_AIM && fine_aim && shown_human_aim() && table.balls[BALL_CUE].state == BALL_ON_TABLE);
+    /* the cue stick: over the balls, in a person's fine aim and whenever a CPU has its shot lined up (ours, or
+       the other console's), then its strike and slide away after the shot */
+    {
+        const bool ball = playing && phase == PHASE_AIM && table.balls[BALL_CUE].state == BALL_ON_TABLE;
+        fx cdx = 0, cdy = 0;
+        s16 pull = 2;
+        bool want = FALSE;
+        if (ball && fine_aim && shown_human_aim()) {
+            aim16_dir(aim16, &cdx, &cdy); pull = (s16)(2 + power * 16 / POWER_STEPS); want = TRUE;
+        } else if (ball && cpu_to_play() && cpu_state == CPU_WAIT) {      /* our CPU: draws back as it gets ready */
+            const fx l = fx_len(cpu_shot.dx, cpu_shot.dy);
+            if (l > 0) {
+                cdx = fx_div(cpu_shot.dx, l); cdy = fx_div(cpu_shot.dy, l);
+                const s16 full = (s16)(2 + fx_mul(cpu_shot.power, FX_FROM_INT(16)) / FX_ONE);
+                const u16 t = cpu_timer > 24 ? 24 : cpu_timer;
+                pull = (s16)(2 + (full - 2) * (s16)t / 24);
+                want = TRUE;
+            }
+        } else if (ball && watching_turn() && remote_kind == RW_CPU_AIM) {   /* the other console's CPU */
+            aim16_dir(aim16, &cdx, &cdy); pull = (s16)(2 + power * 16 / POWER_STEPS); want = TRUE;
+        }
+        draw_cue(want, cdx, cdy, pull);
+    }
 
     /* aim guide geometry (human aiming, or the CPU showing its chosen shot) */
     guide_hit = -1;
@@ -1768,6 +1788,7 @@ static void net_apply(const net_act_t *a)
     case NA_SHOT:
         if (act_shot(a->a, a->b, a->c, a->d, a->e, a->called, a->flag & 1, a->call_pocket, (u8)(a->flag >> 1))) {
             set_msg((a->flag & 1) ? " PUSH-OUT" : ""); sfx_cue(a->c);
+            if (cue_out < CUE_GONE) cue_strike = CUE_JAB;      /* the other console's CPU: its cue was on show */
         }
         break;
     case NA_DECIDE:
@@ -2443,7 +2464,7 @@ static void cpu_turn(void)
             const bool push = cpu_shot.push && game_push_available(&game);   /* PRO only (cpu.c) */
             const bool shot = act_shot(cpu_shot.dx, cpu_shot.dy, cpu_shot.power, cpu_shot.side, cpu_shot.top,
                                        cpu_target(&cpu), push, cp, cpu_shot.elev);   /* elev: PRO's curl */
-            if (shot) sfx_cue(cpu_shot.power);
+            if (shot) { sfx_cue(cpu_shot.power); cue_strike = CUE_JAB; }   /* its cue jabs, then slides away */
             cpu_timer = 0;
             cpu_state = CPU_BEGIN;
             set_msg(shot && push ? " PUSH-OUT" : "");
