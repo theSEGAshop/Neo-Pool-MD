@@ -645,7 +645,7 @@ size. To pad a ROM by hand: python tools/neopool_pad_rom.py out/rom.bin --in-pla
 
 Boot splash
 -----------
-At power-on and reset a theSEGAshop splash ("Trick Shot", about 10.7 s) plays before the title: the
+At power-on and reset a TSS Studios splash ("Trick Shot", about 10.7 s) plays before the title: the
 table lamp flickers on, the cue feathers and strikes, the cue ball goes three cushions lighting "the",
 "SEGA" and "shop", cuts the 8-ball into the corner pocket, the pocket spits it out to land as the "o",
 every pocket fires a coloured ball that lands in a row under the name, a wave runs along them, the name

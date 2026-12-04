@@ -2434,7 +2434,7 @@ static void app_init(void)
     audio_init();
     audio_bind(&save.mus);                             /* Options > Music settings */
     link_md_build();                                   /* the build id for LINK PLAY, once (half a second) */
-    splash_run();                                      /* theSEGAshop splash (src/splash.c) */
+    splash_run();                                      /* TSS Studios splash (src/splash.c) */
     title_enter();
     music_title();
     set_msg("");

@@ -1,4 +1,4 @@
-/* theSEGAshop boot splash ("Trick Shot").
+/* TSS Studios boot splash ("Trick Shot").
  *
  * Everything that moves comes from a per-frame table made by tools/gen_splash.py (res/splash_art.h),
  * so this file only shows frames:
