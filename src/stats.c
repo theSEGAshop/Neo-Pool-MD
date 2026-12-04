@@ -44,13 +44,13 @@ void profile_erase(save_t *s, uint8_t slot)
 {
     if (slot >= NUM_PROFILES || slot == s->master) return;    /* the master goes only with every save */
     memset(&s->prof[slot], 0, sizeof s->prof[slot]);
-    for (int i = 0; i < GM_MAX_PLAYERS; i++) if (s->seat_profile[i] == slot) s->seat_profile[i] = 0xFF;
+    for (int i = 0; i < GM_LOCAL_PLAYERS; i++) if (s->seat_profile[i] == slot) s->seat_profile[i] = 0xFF;
 }
 
 void saves_wipe(save_t *s)
 {
     memset(s->prof, 0, sizeof s->prof);
-    for (int i = 0; i < GM_MAX_PLAYERS; i++) s->seat_profile[i] = 0xFF;
+    for (int i = 0; i < GM_LOCAL_PLAYERS; i++) s->seat_profile[i] = 0xFF;
     s->master = 0xFF;
 }
 
@@ -74,7 +74,7 @@ void save_defaults(save_t *s)
     s->pad = SETTINGS_REV;
     s->master = 0xFF;
     for (int m = 0; m < GM_COUNT; m++) game_config_default(&s->cfg[m], m);
-    for (int i = 0; i < GM_MAX_PLAYERS; i++) s->seat_profile[i] = 0xFF;
+    for (int i = 0; i < GM_LOCAL_PLAYERS; i++) s->seat_profile[i] = 0xFF;
     music_cfg_default(&s->mus);
 }
 

@@ -15,7 +15,8 @@ typedef enum {
     GM_CUTTHROAT, GM_KILLER, GM_THREEBALL, GM_PRACTICE, GM_COUNT
 } game_mode_t;
 
-#define GM_MAX_PLAYERS 4
+#define GM_MAX_PLAYERS 8         /* seats in a game: 8 only in a LINK PLAY killer game (4 a console) */
+#define GM_LOCAL_PLAYERS 4       /* seats on one console: every game set up on its own menu */
 
 /* extra foul bits (FOUL_SCRATCH..FOUL_BAD_BREAK come from rules.h) */
 #define FOUL_NO_RAIL  16    /* no ball pocketed and no ball reached a cushion after the first contact */

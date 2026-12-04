@@ -70,7 +70,7 @@ typedef struct {
     uint32_t magic;
     uint16_t version, seq, size, pad;
     /* settings remembered between sessions */
-    uint8_t  mode, master, seat_profile[GM_MAX_PLAYERS], intro_seen, pad2;  /* master: slot of the first save made
+    uint8_t  mode, master, seat_profile[GM_LOCAL_PLAYERS], intro_seen, pad2;  /* master: slot of the first save made
                                          (0xFF none): its passcode deletes other saves and wipes them all.
                                          intro_seen: the how-saves-work screen has been read (shown once) */
     game_config_t cfg[GM_COUNT];

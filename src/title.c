@@ -436,7 +436,7 @@ static void change_opt(game_config_t *c, u8 opt, s8 d)
     case O_TARGET: cycle_target(c, d); break;
     case O_PLAYERS: {
         u8 lo = c->mode == GM_THREEBALL ? 1 : 2, cpus = count_cpus(c);
-        c->players = (u8)(lo + (c->players - lo + (GM_MAX_PLAYERS - lo + 1) + d) % (GM_MAX_PLAYERS - lo + 1));
+        c->players = (u8)(lo + (c->players - lo + (GM_LOCAL_PLAYERS - lo + 1) + d) % (GM_LOCAL_PLAYERS - lo + 1));
         set_cpus(c, cpus);
         break; }
     case O_CPUS: {
@@ -557,7 +557,7 @@ static u8 human_seats(const save_t *sv, u8 *seat)
 
 static bool profile_taken(const save_t *sv, u8 p, u8 except_seat)
 {
-    for (u8 s = 0; s < GM_MAX_PLAYERS; s++) if (s != except_seat && sv->seat_profile[s] == p) return TRUE;
+    for (u8 s = 0; s < GM_LOCAL_PLAYERS; s++) if (s != except_seat && sv->seat_profile[s] == p) return TRUE;
     return FALSE;
 }
 
@@ -1215,7 +1215,9 @@ static u8 nl_pick[GM_MAX_PLAYERS];                    /* our seats: 0 guest, 1..
 #define NL_CPU0 (NUM_PROFILES + 1)
 #define NL_OPTS (NUM_PROFILES + 4)
 
-static u8 nl_seat_max(u8 mode) { return mode == GM_KILLER || mode == GM_THREEBALL ? 4 : mode == GM_CUTTHROAT ? 3 : 2; }
+/* killer takes up to 8 seats over the link (4 a console: a Team Player in port 1 gives each person a pad) */
+static u8 nl_seat_max(u8 mode) { return mode == GM_KILLER ? GM_MAX_PLAYERS : mode == GM_THREEBALL ? 4 : mode == GM_CUTTHROAT ? 3 : 2; }
+static bool nl_split_ok(u8 n, u8 h) { return h >= 1 && h < n && h <= GM_LOCAL_PLAYERS && n - h <= GM_LOCAL_PLAYERS; }
 static u8 nl_seat_min(u8 mode) { return mode == GM_CUTTHROAT ? 3 : 2; }
 
 static bool nl_pick_ok(const save_t *sv, u8 k, u8 v)  /* an option for our k-th seat */
@@ -1297,10 +1299,13 @@ static bool lobby_input(u16 pressed, s8 d, save_t *sv)
                 if (nl_n < nl_seat_min(nl_mode)) nl_n = nl_seat_min(nl_mode);
                 if (nl_n > nl_seat_max(nl_mode)) nl_n = nl_seat_max(nl_mode);
                 if (nl_h >= nl_n) nl_h = (u8)(nl_n - 1);
+                while (!nl_split_ok(nl_n, nl_h)) nl_h = nl_h > GM_LOCAL_PLAYERS ? GM_LOCAL_PLAYERS : (u8)(nl_h + 1);
             } else if (t->host && nl_row == 1) {       /* every split of every seat count the mode allows */
                 u8 nmin = nl_seat_min(nl_mode), nmax = nl_seat_max(nl_mode);
-                if (d > 0) { if (++nl_h >= nl_n) { nl_n = nl_n >= nmax ? nmin : (u8)(nl_n + 1); nl_h = 1; } }
-                else if (--nl_h == 0) { nl_n = nl_n <= nmin ? nmax : (u8)(nl_n - 1); nl_h = (u8)(nl_n - 1); }
+                do {
+                    if (d > 0) { if (++nl_h >= nl_n) { nl_n = nl_n >= nmax ? nmin : (u8)(nl_n + 1); nl_h = 1; } }
+                    else if (--nl_h == 0) { nl_n = nl_n <= nmin ? nmax : (u8)(nl_n - 1); nl_h = (u8)(nl_n - 1); }
+                } while (!nl_split_ok(nl_n, nl_h));    /* at most 4 seats a console */
             } else nl_pick_step(sv, (u8)(nl_row - (t->host ? 2 : 0)), d);
         }
         if (pressed & K_START) { net_set_ready(t, TRUE); sfx_ui(UI_SELECT); }
@@ -1365,7 +1370,23 @@ static void draw_lobby(const save_t *sv)
                   t->host ? "< " : "  ", t->h, t->n - t->h, t->host ? " >" : "");
     put_line(13, have ? l : "");
     put_line(14, "");
-    for (u8 p = 0; p < GM_MAX_PLAYERS; p++) {
+    if (have && t->n > 4) {                            /* 5-8 seats (killer): two columns, 1-4 and 5-8 */
+        for (u8 r = 0; r < 4; r++) {
+            char half[2][20];
+            for (u8 c = 0; c < 2; c++) {
+                const u8 p = (u8)(r + c * 4);
+                half[c][0] = 0;
+                if (p >= t->n) continue;
+                const bool local = net_seat_local(t, p);
+                nl_seat_label(&t->seat[p], p, lab, sizeof lab);
+                lab[12] = 0;
+                const bool sel = local && edit && nl_row == base + (p - net_my_first(t));
+                mini_snprintf(half[c], sizeof half[c], "%c%d%c %s", sel ? '>' : ' ', p + 1, p < t->h ? 'H' : 'J', lab);
+            }
+            mini_snprintf(l, sizeof l, " %-18s %s", half[0], half[1]);
+            put_line((u16)(15 + r), l);
+        }
+    } else for (u8 p = 0; p < 4; p++) {
         if (!have || p >= t->n) { put_line((u16)(15 + p), ""); continue; }
         const bool local = net_seat_local(t, p);
         nl_seat_label(&t->seat[p], p, lab, sizeof lab);
@@ -1618,11 +1639,11 @@ bool title_frame(u16 pressed, save_t *sv)
             u8 human = 0;
             for (u8 k = 0; k < nh; k++) human |= (u8)(1u << seat[k]);
             const u8 seats = game_seat_count(sv);
-            for (u8 s = 0; s < GM_MAX_PLAYERS; s++)
+            for (u8 s = 0; s < GM_LOCAL_PLAYERS; s++)
                 if (s >= seats || (sv->seat_profile[s] != 0xFF && !save_fits(sv, sv->seat_profile[s], s)))
                     sv->seat_profile[s] = 0xFF;
             (void)human;
-            for (u8 s = 1; s < GM_MAX_PLAYERS; s++)       /* duplicates: the first seat keeps it */
+            for (u8 s = 1; s < GM_LOCAL_PLAYERS; s++)     /* duplicates: the first seat keeps it */
                 for (u8 e = 0; e < s; e++)
                     if (sv->seat_profile[s] != 0xFF && sv->seat_profile[e] == sv->seat_profile[s]) sv->seat_profile[s] = 0xFF;
             bool can = FALSE;                             /* a save that could take one of these seats */

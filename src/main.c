@@ -83,7 +83,8 @@ static game_t game;              /* every mode; English 8-ball runs in the origi
 static save_t save;              /* profiles, statistics and settings (SRAM) */
 static stats_ctx_t sctx;
 static char seat_name[GM_MAX_PLAYERS][NAME_LEN + 1];
-static const char *names[GM_MAX_PLAYERS] = { seat_name[0], seat_name[1], seat_name[2], seat_name[3] };
+static const char *names[GM_MAX_PLAYERS] = { seat_name[0], seat_name[1], seat_name[2], seat_name[3],
+                                             seat_name[4], seat_name[5], seat_name[6], seat_name[7] };
 static s8 guide_hit = -1;        /* first ball on the human's aim line (the call when nothing is focused) */
 static bool paused;                  /* the pause menu is open: the game is frozen */
 static bool pad6(u16 j);               /* a 6-button pad (read_joy, further down) */
@@ -1003,17 +1004,20 @@ static void hud_tile(u16 x, u16 y, u16 attr)
 #define BLANK_ATTR TILE_ATTR_FULL(PAL2, TRUE, FALSE, FALSE, tile_hud)
 
 /* the players along the top row: marker, name, and the mode's status text or remaining-ball icons
- * (2 seats: 20 columns each, as before; 3: 13; 4: 10) */
+ * (2 seats: 20 columns each, as before; 3: 13; 4: 10; 5-8, a linked killer game: 5 - marker, two letters
+ * of the name and the lives) */
 static void hud_seats(void)
 {
     const int n = game_seats(&game);
-    const u16 w = n <= 2 ? 20 : n == 3 ? 13 : 10;
+    const bool eight = n > 4;
+    const u16 w = n <= 2 ? 20 : n == 3 ? 13 : n == 4 ? 10 : 5;
     u16 nw = 4;                                       /* name field: '>' + the longest name */
     for (int p = 0; p < n; p++) { u16 l = 1; while (names[p][l - 1]) l++; if (l > nw) nw = l; }
     if (nw > (n <= 2 ? 9 : 5)) nw = n <= 2 ? 9 : 5;
+    if (eight) nw = 3;
     const phase_t ph = game_phase(&game);
-    for (int p = 0; p < 4; p++) {
-        u16 x = (u16)(1 + p * w);
+    for (int p = 0; p < (eight ? GM_MAX_PLAYERS : 4); p++) {
+        u16 x = (u16)(eight ? p * w : 1 + p * w);
         if (p >= n) { if (n <= 2 && p >= 2) break; if (x < 40) hud_text(x, HUD_TOP, (u16)(x + w <= 40 ? w : 40 - x), "", PAL2); continue; }
         char buf[12], info[12];
         const bool cur = (game_current(&game) == p) && ph != PHASE_FRAME_OVER;
@@ -1022,7 +1026,8 @@ static void hud_seats(void)
         hud_text(x, HUD_TOP, nw, buf, cur ? PAL3 : PAL2);
         uint16_t icons;
         game_seat_info(&game, &table, p, info, sizeof(info), &icons);
-        u16 ix = x + nw + 1, iw = (u16)(w - nw - 1);
+        if (eight && info[0] == 'O') { info[0] = '-'; info[1] = '-'; info[2] = 0; }   /* OUT, in two columns */
+        u16 ix = x + nw + (eight ? 0 : 1), iw = (u16)(w - nw - (eight ? 0 : 1));
         if (ix + iw > 40) iw = (u16)(40 - ix);
         if (!icons) { hud_text(ix, HUD_TOP, iw, info, PAL2); continue; }   /* pads the area with spaces */
         u16 k = 0;
@@ -1453,7 +1458,7 @@ static int8_t seat_save(int p)
 {
     if (p < 0 || p >= GM_MAX_PLAYERS || p >= game_seats(&game)) return -1;
     if (netplay && !net_seat_local(&md_net, p)) return -1;        /* the other console's: its own stats */
-    u8 s = netplay ? md_net.seat[p].save : demo ? demo_g.seat[p] : save.seat_profile[p];
+    u8 s = netplay ? md_net.seat[p].save : demo ? demo_g.seat[p] : p < GM_LOCAL_PLAYERS ? save.seat_profile[p] : 0xFF;
     if (s >= NUM_PROFILES || !save.prof[s].used) return -1;
     return (save.prof[s].kind == PK_CPU) == (bool)game_seat_cpu(&game, p) ? (int8_t)s : -1;
 }
@@ -1964,6 +1969,17 @@ static void pm_draw(void)
         const int n = game_seats(&game);
         for (int p = 0; p < n && p < GM_MAX_PLAYERS; p++) {
             char t[MW + 1], dev[24];
+            if (n > 4) {                               /* 5-8 seats: one line each, name and pad */
+                char nm[6];
+                u16 k = 0;
+                for (; k < 5 && names[p][k]; k++) nm[k] = names[p][k];
+                for (; k < 5; k++) nm[k] = ' ';
+                nm[5] = 0;
+                pad_name(p, dev, sizeof dev);
+                snprintf(t, sizeof t, "%c%s %s", game_current(&game) == p ? '>' : ' ', nm, dev);
+                pause_text(MX + 1, (u16)(MY + 2 + p), t, game_current(&game) == p);
+                continue;
+            }
             snprintf(t, sizeof t, "%c%s", game_current(&game) == p ? '>' : ' ', names[p]);
             pause_text(MX + 2, (u16)(MY + 2 + p * 2), t, game_current(&game) == p);
             pad_name(p, dev, sizeof dev);

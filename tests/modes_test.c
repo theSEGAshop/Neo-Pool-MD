@@ -264,6 +264,18 @@ static void test_killer(void)
     game_place_cue(&G, &T, FX_FROM_INT(30), FX_FROM_INT(64));
     G.score[0] = 1; shot(-1, false); hit(2); done();
     CHECK(G.winner == 1 && G.end_reason == GE_LAST_STANDING, "KL last one standing");
+    /* 8 seats (a linked killer game): play goes round all eight, the last one standing wins */
+    game_config_t c; game_config_default(&c, GM_KILLER); c.players = 8; c.cpu_mask = 0; setup_cfg(&c);
+    CHECK(game_seats(&G) == 8, "KL8: eight seats");
+    shot(-1, false); hit(1); pot(1); done();                       /* the break pots: next */
+    for (int k = 1; k < 8; k++) { CHECK(G.current == k, "KL8: seat %d plays in turn", k); shot(-1, false); hit(2); pot(2); done(); }
+    CHECK(G.current == 0, "KL8: round to the first seat again");
+    for (int k = 1; k < 7; k++) G.score[k] = 1;                    /* seats 1-6 on their last life */
+    shot(-1, false); hit(3); pot(3); done();
+    for (int k = 1; k < 7; k++) { shot(-1, false); hit(4); done(); }    /* each misses: out */
+    CHECK(G.out_mask == 0x7E && G.current == 7, "KL8: six out, seat 8 to play");
+    G.score[7] = 1; shot(-1, false); hit(4); done();
+    CHECK(G.winner == 0 && G.end_reason == GE_LAST_STANDING, "KL8: last one standing out of eight");
 }
 
 static void test_threeball_practice(void)
