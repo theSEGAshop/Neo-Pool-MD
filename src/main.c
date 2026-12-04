@@ -1073,7 +1073,7 @@ static bool hud_unchanged(void)
     k.elev = shown_human_aim() ? elev : 0; k.held = held_bc;
     k.moving = (u8)((game_phase(&game) == PHASE_MOVING) | (over_agreed() << 1));
     k.callp = called_pocket();
-    k.choose = (u8)(game_choosing(&game) ? 0x80 | choose_sel : 0);
+    k.choose = (u8)((game_choosing(&game) ? 0x80 | choose_sel : 0) | (save_flash ? 0x40 : 0));
     bool same = same_words(&k, &hud_key_prev, sizeof k);
     /* The game state only changes what the HUD shows when a shot is played or judged: while the balls
      * roll (the same phase as last frame) its large struct is not copied and compared every frame - that
@@ -1140,7 +1140,16 @@ static void draw_hud(void)
 
     /* top: players */
     hud_seats();
-    hud_text(0, HUD_MSG, 40, msg, PAL2);
+    if (save_flash) {                                  /* SAVING... at the message row's right end */
+        char m2[41];
+        u16 n = 0;
+        while (msg[n] && n < 40) { m2[n] = msg[n]; n++; }
+        while (n < 40) m2[n++] = ' ';
+        m2[40] = 0;
+        static const char sv[] = "SAVING...";
+        for (u16 k = 0; k < 9; k++) m2[30 + k] = sv[k];
+        hud_text(0, HUD_MSG, 40, m2, PAL2);
+    } else hud_text(0, HUD_MSG, 40, msg, PAL2);
 
     /* bottom: power bar, spin indicator, target */
     const phase_t ph = game_phase(&game);
@@ -1194,14 +1203,15 @@ static void draw_hud(void)
         static char wbuf[40];
         const int who = actor_seat();
         if (ph == PHASE_MOVING) help = "";
-        else if (remote_kind == RW_CPU_AIM || remote_kind == RW_CPU_PLACE || (who >= 0 && game_seat_cpu(&game, who))) help = "CPU TO PLAY";
+        else if (remote_kind == RW_CPU_AIM || remote_kind == RW_CPU_PLACE || (who >= 0 && game_seat_cpu(&game, who)))
+            help = game_free_shot(&game) ? "CPU TO PLAY - FREE SHOT" : "CPU TO PLAY";
         else {
-            snprintf(wbuf, sizeof(wbuf), remote_kind == RW_PLACE ? "%s: BALL IN HAND" : remote_kind == RW_AIM ? "%s IS LINING UP" :
-                     "%s TO PLAY", who >= 0 ? names[who] : "");
+            snprintf(wbuf, sizeof(wbuf), remote_kind == RW_PLACE ? "%s: BALL IN HAND" : remote_kind == RW_AIM ? "%s IS LINING UP%s" :
+                     "%s TO PLAY%s", who >= 0 ? names[who] : "", game_free_shot(&game) ? " - FREE SHOT" : "");
             help = wbuf;
         }
     }
-    else if (cpu_to_play()) help = (ph == PHASE_MOVING) ? "" : "CPU TO PLAY";
+    else if (cpu_to_play()) help = (ph == PHASE_MOVING) ? "" : game_free_shot(&game) ? "CPU TO PLAY - FREE SHOT" : "CPU TO PLAY";
     else if (ph == PHASE_PLACE_CUE) help = game_place_anywhere(&game) ? "BALL IN HAND ANYWHERE  PAD: MOVE  A: PLACE" : "BALL IN HAND  PAD: MOVE  A: PLACE";
     else if (game_choosing(&game)) help = "L/R: CHOOSE YOUR GROUP   A: OK";
     else if (game_deciding(&game)) help = "A: PLAY THE TABLE   C: PASS IT BACK";
@@ -1212,10 +1222,12 @@ static void draw_hud(void)
     if (prompt_narrow) {
         const bool push = game_push_available(&game), six = pad6(shooter_joy);
         const char *push_t = six ? "Z+A: PUSH-OUT" : "B+A: PUSH-OUT";
+        const bool free = game_free_shot(&game);      /* the first of two shots after a foul: shown, glowing */
         if (fine_aim) {
             hud_text(1, HUD_HELP, 9, "FINE AIM", PAL3);
-            hud_text(10, HUD_HELP, HUD_PROMPT_W - 9, push ? push_t : "", PAL2);
-        } else hud_text(1, HUD_HELP, HUD_PROMPT_W, push ? push_t : six ? "MODE: PAUSE + CONTROLS" : "HOLD START: CONTROLS", push ? PAL2 : PAL0);
+            hud_text(10, HUD_HELP, HUD_PROMPT_W - 9, push ? push_t : free ? "FREE SHOT" : "", free && !push ? PAL3 : PAL2);
+        } else if (free && !push) hud_text(1, HUD_HELP, HUD_PROMPT_W, "FREE SHOT", PAL3);
+        else hud_text(1, HUD_HELP, HUD_PROMPT_W, push ? push_t : six ? "MODE: PAUSE + CONTROLS" : "HOLD START: CONTROLS", push ? PAL2 : PAL0);
         hud_text(HUD_PROMPT_W + 1, HUD_HELP, 1, "", PAL2);
         hud_text(35, HUD_HELP, 5, "", PAL2);
     } else hud_text(1, HUD_HELP, 39, help, PAL2);
@@ -2676,6 +2688,7 @@ int main(bool hard)
     app_init();
     while (TRUE) {
         game_frame();
+        if (save_flash) save_flash--;                 /* SAVING... on screen for a moment after each write */
         link_md_idle();                                /* the link cable, if open: the rest of the frame */
         SYS_doVBlankProcess();
 #ifdef NP_PERF

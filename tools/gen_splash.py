@@ -50,6 +50,9 @@ SC, PITCH = 3, 24
 LX, LY = 24, 80                    # tile aligned: every letter owns 3 tile columns, the logo rows 10-14
 O_INDEX = 9
 O_C = (LX + O_INDEX * PITCH + 10.5, LY + 6 * SC + 1.5)
+# per-letter nudges (px) so the gaps either side of the 8-ball match: "Studi" 4 right, the last s 2 right
+# (3.5 px each side of the ball; the letters keep 3 px between them)
+XOFF = {4: 4, 5: 4, 6: 4, 7: 4, 8: 4, 10: 2}
 O_R = 11
 WORDS = [(0, 1), (1, 2), (2, 11)]  # letter ranges lit by cushions 1, 2, 3: T, S, S + Studios
 PRESENTS_Y = 176                   # tile row 22
@@ -297,7 +300,7 @@ def logo_layer(base):
         return -1
     for i, ch in enumerate(WORD):
         if ch in 'o ': continue
-        x0 = LX + i * PITCH
+        x0 = LX + i * PITCH + XOFF.get(i, 0)
         w = word_of(i)
         for (c, r) in letter_cells(ch):
             for yy in range(SC):
@@ -325,6 +328,21 @@ def logo_layer(base):
                     x, y = px0 + i * 6 + c, PRESENTS_Y + r
                     lay[y][x] = 15; wid[y][x] = 3
     return lay, wid, px0
+
+MASK_W = (W - LX + 7) // 8
+
+def shine_mask():
+    lay, _, _ = logo_layer(table_pixels())
+    out = []
+    for y in range(40):
+        for bx in range(MASK_W):
+            v = 0
+            for k in range(8):
+                x = LX + bx * 8 + k
+                l = lay[LY + y][x] if x < W else None
+                if l is not None and 5 <= l <= 12: v |= 0x80 >> k
+            out.append(v)
+    return out
 
 # ============================================================================== tiles
 def tile_bytes(px):
@@ -752,6 +770,10 @@ def main():
            c_arr('u16', 'spl_pal', pal, 16, '0x%04X'),
            c_arr('u8', 'spl_dim_felt', [p * 16 + i for p, i in DIM_FELT]),
            c_arr('u8', 'spl_dim_wood', [p * 16 + i for p, i in DIM_WOOD]), '',
+           '/* the shine is drawn only on the letters: 1 bit per pixel (MSB first) of the name, rows SPL_LOGO_Y..+39,',
+           ' * columns from SPL_LOGO_X, SPL_MASK_W bytes a row - 1 where a letter face is (not the felt or the shadow) */',
+           '#define SPL_MASK_W     %d' % MASK_W,
+           c_arr('u8', 'spl_shine_mask', shine_mask(), MASK_W, '0x%02X'), '',
            '/* BG_A: the table, and the name + PRESENTS composited over the felt (0 = no logo tile).',
            ' * Map words carry the palette in bits 13-14; the tile index is from SPL tile base. */',
            c_u32('spl_bg_tiles', bg_tiles), c_arr('u16', 'spl_bg_map', bmap, 20, '0x%04X'),

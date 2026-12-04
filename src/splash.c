@@ -16,7 +16,8 @@
 
 #define SKIP_BUTTONS (BUTTON_START | BUTTON_A | BUTTON_B | BUTTON_C)
 
-static u16 t_bg, t_spr;
+static u16 t_bg, t_spr, t_shine;
+static u32 shine_buf[20 * 8];           /* the shine sprites' 20 tiles, drawn each frame */
 static u16 spr_n;
 static u8 pal_role[64];                 /* 0 full, 1 dims at the felt rate, 2 at the wood rate */
 static u16 pal_now[64];
@@ -95,6 +96,26 @@ static void spr_end(void)
     VDP_updateSprites(spr_n, DMA_QUEUE);
 }
 
+/* The shine: a 7 px band slanted 0.6 px a line (32x40, two sprites), highlight operator (PAL3 colour 14),
+ * drawn only where it crosses a letter face (spl_shine_mask), so the felt and the shadow stay as they are.
+ * sh: the band's x from the logo's left. Sprite tiles go down each column first: 4x4, then 4x1. */
+static void shine_build(s16 sh)
+{
+    u8 *b = (u8 *)shine_buf;
+    memset(b, 0, sizeof shine_buf);
+    for (u16 ly = 0; ly < 40; ly++) {
+        const u16 st = (u16)((3 * ly + 4) / 5);                 /* ceil(0.6 ly) */
+        const u8 *row = &spl_shine_mask[ly * SPL_MASK_W];
+        for (u16 lx = st; lx < st + 7 && lx < 32; lx++) {
+            const s16 mx = (s16)(sh + (s16)lx);
+            if (mx < 0 || mx >= SPL_MASK_W * 8 || !(row[mx >> 3] & (0x80 >> (mx & 7)))) continue;
+            const u16 tile = ly < 32 ? (u16)((lx >> 3) * 4 + (ly >> 3)) : (u16)(16 + (lx >> 3));
+            u8 *px = &b[tile * 32 + (ly & 7) * 4 + ((lx & 7) >> 1)];
+            *px |= (lx & 1) ? 0x0E : 0xE0;
+        }
+    }
+}
+
 #define SPR_ATTR(pal, t) TILE_ATTR_FULL((pal), TRUE, FALSE, FALSE, (u16)(t_spr + (t)))
 
 static void draw_sprites(const SplFrame *fr, bool rewinding, u16 rw_i, u16 g)
@@ -139,8 +160,10 @@ static void draw_sprites(const SplFrame *fr, bool rewinding, u16 rw_i, u16 g)
     }
     if (fr->shine != -999) {                                                /* shine (highlight operator) */
         const s16 x = (s16)(SPL_LOGO_X + fr->shine);
-        spr(x, SPL_LOGO_Y, 4, 4, SPR_ATTR(PAL3, SPL_SHINE_T0));
-        spr(x, SPL_LOGO_Y + 32, 4, 1, SPR_ATTR(PAL3, SPL_SHINE_T1));
+        shine_build(fr->shine);
+        VDP_loadTileData(shine_buf, t_shine, 20, DMA_QUEUE);
+        spr(x, SPL_LOGO_Y, 4, 4, TILE_ATTR_FULL(PAL3, TRUE, FALSE, FALSE, t_shine));
+        spr(x, SPL_LOGO_Y + 32, 4, 1, TILE_ATTR_FULL(PAL3, TRUE, FALSE, FALSE, (u16)(t_shine + 16)));
     }
     spr_end();
 }
@@ -183,7 +206,8 @@ void splash_run(void)
 
     t_bg = TILE_USER_INDEX;
     t_spr = (u16)(t_bg + SPL_BG_TILES);
-    if (t_spr + SPL_SPR_TILES > TILE_USER_MAX_INDEX) SYS_die("VRAM: splash tiles");
+    t_shine = (u16)(t_spr + SPL_SPR_TILES);
+    if (t_shine + 20 > TILE_USER_MAX_INDEX) SYS_die("VRAM: splash tiles");
     VDP_loadTileData(spl_bg_tiles, t_bg, SPL_BG_TILES, DMA);
     VDP_loadTileData(spl_spr_tiles, t_spr, SPL_SPR_TILES, DMA);
     for (u16 y = 0; y < 28; y++) {

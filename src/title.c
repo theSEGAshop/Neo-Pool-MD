@@ -11,6 +11,7 @@
 #include <genesis.h>
 #include "aim.h"
 #include "title.h"
+#include "version.h"
 #include "audio.h"
 #include "minifmt.h"
 #include "link_md.h"
@@ -107,6 +108,11 @@ static void load_shifted_fonts(void)
     }
 }
 
+/* SAVING... in the bottom row's left corner, over whatever the screen put there, while save_flash runs
+ * (save_write sets it; the main loop counts it down). Row 27's own text is kept so it comes back after. */
+static char row27_plain[39];
+static bool row27_saving;
+
 static void put_text(u16 row, const char *s, bool hi)
 {
     char buf[39];
@@ -114,6 +120,11 @@ static void put_text(u16 row, const char *s, bool hi)
     while (s[n] && n < 38) { buf[n] = s[n]; n++; }
     while (n < 38) buf[n++] = ' ';
     buf[38] = 0;
+    if (row == 27) {
+        memcpy(row27_plain, buf, 39);
+        row27_saving = save_flash != 0;
+        if (row27_saving) { static const char sv[] = "SAVING..."; for (u16 k = 0; k < 9; k++) buf[k] = sv[k]; }
+    }
     if (cap_row(row)) return;                         /* the tops of the shifted row below live here */
     bool same = (((hi_rows >> row) & 1) == hi);         /* SGDK has no memcmp */
     for (u16 i = 0; same && i < 39; i++) if (text_cache[row][i] != buf[i]) same = FALSE;
@@ -472,6 +483,21 @@ static void centre_text(u16 row, const char *s, bool hi)
     put_text(row, l, hi);
 }
 static void put_centre(u16 row, const char *s) { centre_text(row, s, FALSE); }
+
+/* a centred row with something in each corner too (the title's bottom row: PAL / NTSC and the version) */
+static void centre_corners(u16 row, const char *s, const char *left, const char *right, bool hi)
+{
+    char l[40];
+    for (u16 i = 0; i < 38; i++) l[i] = ' ';
+    l[38] = 0;
+    u16 n = 0; while (s[n]) n++;
+    u16 i = n < 38 ? (38 - n) / 2 : 0;
+    for (u16 k = 0; k < n && i < 38; k++) l[i++] = s[k];
+    for (u16 k = 0; left[k] && k < 38; k++) l[k] = left[k];
+    n = 0; while (right[n]) n++;
+    for (u16 k = 0; k < n && k < 38; k++) l[38 - n + k] = right[k];
+    put_text(row, l, hi);
+}
 static void put_centre_hi(u16 row, const char *s) { centre_text(row, s, TRUE); }
 
 static void clear_rows(u16 a, u16 b) { for (u16 r = a; r <= b; r++) put_line(r, ""); }
@@ -505,7 +531,8 @@ static void draw_menu(const save_t *sv)
     /* STATS and OPTIONS: the last two rows of the menu, reached with up/down like the others */
     const u8 st = (u8)(n + 1), op = (u8)(n + 2);
     if (setup_row == st) put_centre_hi(25, "> STATS <"); else put_centre(25, "STATS");
-    if (setup_row == op) put_centre_hi(27, "> OPTIONS <"); else put_centre(27, "OPTIONS");
+    const char *tv = SYS_isPAL() ? "PAL" : "NTSC";     /* bottom left: the console's mode; bottom right: the version */
+    centre_corners(27, setup_row == op ? "> OPTIONS <" : "OPTIONS", tv, NP_VERSION, setup_row == op);
 }
 
 /* ---- player select: a save (or guest) for every seat; CPU seats take CPU saves ---- */
@@ -1786,6 +1813,8 @@ bool title_frame(u16 pressed, save_t *sv)
         }
         break;
     }
+    if ((save_flash != 0) != row27_saving && !cap_row(27))   /* SAVING... on or off: row 27 again */
+        put_text(27, row27_plain, (hi_rows >> 27) & 1);
     anim_tick++;
     animate_palettes();
     hi_update(ring_on);

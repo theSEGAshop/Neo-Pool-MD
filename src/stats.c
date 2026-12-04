@@ -136,12 +136,15 @@ bool save_load(save_t *s)
     return false;
 }
 
+uint16_t save_flash;
+
 bool save_write(save_t *s)
 {
     _Static_assert(sizeof(save_t) <= SAVE_BANK_SIZE, "save does not fit a bank");
     s->magic = SAVE_MAGIC; s->version = SAVE_VERSION; s->size = (uint16_t)sizeof *s;
     s->seq++;
     s->checksum = save_checksum(s);
+    save_flash = SAVE_FLASH_FRAMES;
     int bank = newest_bank == 0 ? 1 : 0;
     uint16_t off = (uint16_t)(bank * SAVE_BANK_SIZE);
     np_sram_write(off, (const uint8_t *)s, sizeof *s);

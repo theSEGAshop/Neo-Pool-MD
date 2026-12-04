@@ -10,7 +10,7 @@ static uint16_t used, end;                 /* store bytes in use (from ITEM_SRAM
 #define HDR 8
 
 static void rd(uint16_t off, uint8_t *p, uint16_t n) { np_sram_read(off, p, n); }
-static void wr(uint16_t off, const uint8_t *p, uint16_t n) { np_sram_write(off, p, n); }
+static void wr(uint16_t off, const uint8_t *p, uint16_t n) { np_sram_write(off, p, n); save_flash = SAVE_FLASH_FRAMES; }
 static uint8_t rd1(uint16_t off) { uint8_t v; rd(off, &v, 1); return v; }
 static void wr1(uint16_t off, uint8_t v) { wr(off, &v, 1); }
 
