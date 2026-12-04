@@ -1,4 +1,4 @@
-/* theSEGAshop boot splash ("Trick Shot"), shown once at power-on / reset before the title.
+/* TSS Studios boot splash ("Trick Shot"), shown once at power-on / reset before the title.
  * Art, timeline and jingle: tools/gen_splash.py -> res/splash_art.h, res/music/splash.vgm. */
 #ifndef SPLASH_H
 #define SPLASH_H

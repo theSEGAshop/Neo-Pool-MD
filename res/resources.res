@@ -40,7 +40,7 @@ WAV     snd_menu_select "sfx/menu_select.wav" XGM2
 WAV     snd_foul        "sfx/foul.wav"        XGM2
 WAV     snd_win         "sfx/win.wav"         XGM2
 
-# theSEGAshop boot splash jingle: tools/gen_splash.py (FM + PSG only, no PCM). The splash art is res/splash_art.h.
+# TSS Studios boot splash jingle: tools/gen_splash.py (FM + PSG only, no PCM). The splash art is res/splash_art.h.
 XGM2    mus_splash  "music/splash.vgm"
 
 # Quiet copies for SOUND EFFECTS: LOW (tools/gen_sfx_low.py; XGM2 has no PCM volume).
