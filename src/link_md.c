@@ -56,12 +56,21 @@ bool link_md_active(void) { return active; }
 static u32 idle_vt;
 static bool idle_vt_ok;
 
+/* Every frame the link also gets at least LINK_MIN_POLLS polls (about 1.5 ms), whatever the time: when a
+ * frame's work runs late (a shot's physics) it can end inside a later vblank, where the loops above give the
+ * link nothing - on 50 Hz, whose vblank is more than twice as long, that happened on frame after frame of a
+ * shot, nothing crossed the cable for LINK_TIMEOUT frames and the link dropped. With the minimum each side
+ * answers the other at least once a frame, so a slow shot slows the link down instead of cutting it. */
+#define LINK_MIN_POLLS 160
+
 void link_md_idle(void)
 {
     if (!active) { idle_vt_ok = FALSE; return; }
+    u16 polls = 0;
     if (idle_vt_ok && vtimer == idle_vt + 1)
-        while (VDP_STATUS & 8) link_service(&md_link, 8);  /* still in this frame's own vblank */
-    while (!(VDP_STATUS & 8)) link_service(&md_link, 8);   /* bit 3: in vblank */
+        while (VDP_STATUS & 8) { link_service(&md_link, 8); polls += 8; }   /* still in this frame's own vblank */
+    while (!(VDP_STATUS & 8)) { link_service(&md_link, 8); if (polls < LINK_MIN_POLLS) polls += 8; }  /* bit 3: vblank */
+    if (polls < LINK_MIN_POLLS) link_service(&md_link, (u16)(LINK_MIN_POLLS - polls));
     idle_vt = vtimer; idle_vt_ok = TRUE;
 }
 
