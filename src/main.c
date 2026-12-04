@@ -108,6 +108,10 @@ static profile_t demo_snap[GM_MAX_PLAYERS];   /* the CPU saves at the table as t
  * console; this one plays only its own and applies the other's actions as they come in. */
 static bool netplay;
 static bool net_over;                /* the other console quit or the link was lost: frozen, A/C for the menu */
+/* TOURNAMENT: a game of tourney's current match is on the table (seat 0 its first entrant, seat 1 the
+ * second); tn_match_over once a result has settled the match (then A/C go back to the tournament's table) */
+static bool tn_match_over;
+static u8 tn_seat[2];                 /* the match's two saves (kept: tn_record moves the tournament on) */
 static u16 net_catch_up;             /* frames spent finishing the game after the other console left a finished one */
 static u16 net_wait;                 /* frames our player has been held back waiting for the other console */
 static fx cur_x, cur_y;
@@ -1268,10 +1272,6 @@ static void shot_message(void)
  * (back_to_title: C, a pause-menu quit, A after the link closed) and between demo games. Every profile in the
  * game is in the one save record, so that is one write however many there are. A console switched off
  * mid-game loses that game (as the settings changed in its pause menu, which go with the same write). */
-/* TOURNAMENT: a game of tourney's current match is on the table (seat 0 its first entrant, seat 1 the
- * second); tn_match_over once a result has settled the match (then A/C go back to the tournament's table) */
-static bool tn_match_over;
-static u8 tn_seat[2];                 /* the match's two saves (kept: tn_record moves the tournament on) */
 
 static void stats_after_shot(void)
 {
