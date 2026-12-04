@@ -106,6 +106,7 @@ static profile_t demo_snap[GM_MAX_PLAYERS];   /* the CPU saves at the table as t
  * console; this one plays only its own and applies the other's actions as they come in. */
 static bool netplay;
 static bool net_over;                /* the other console quit or the link was lost: frozen, A/C for the menu */
+static u16 net_catch_up;             /* frames spent finishing the game after the other console left a finished one */
 static u16 net_wait;                 /* frames our player has been held back waiting for the other console */
 static fx cur_x, cur_y;
 static u16 aim16;          /* aim angle, AIM16_TURN (16384) per turn; normal aiming moves it 64 at a time */
@@ -1494,7 +1495,7 @@ static void start_match(void)
     for (u8 i = 0; i < NUM_BALLS; i++) { prev_on[i] = 0; pot_anim[i] = 0; }
     hud_clear();
     for (u16 y = 0; y < 28; y++) for (u16 x = 0; x < 40; x++) icon_cache[y][x] = BLANK_ATTR;
-    net_over = FALSE; net_wait = 0;
+    net_over = FALSE; net_wait = 0; net_catch_up = 0;
     new_frame();
     if (netplay) net_settle(&md_net, net_hash(&game, &table, breaker));   /* action 0: the first rack */
 }
@@ -1506,7 +1507,8 @@ static void back_to_title(void)
     save_write(&save);
     if (netplay) {                                     /* tell the other console, then let the link go */
         if (!net_over) {
-            net_send_quit(&md_net);
+            if (game_phase(&game) == PHASE_FRAME_OVER) net_send_quit_done(&md_net);   /* the game counts */
+            else net_send_quit(&md_net);
             for (u16 k = 0; k < 120 && link_connected(&md_link) && (md_net.qn || !link_can_send(&md_link)); k++) {
                 net_frame(&md_net); link_md_idle(); SYS_doVBlankProcess();   /* at most 2 seconds */
             }
@@ -2452,6 +2454,16 @@ static void app_init(void)
 static void net_play_frame(void)
 {
     net_frame(&md_net);
+    /* The other console left after the game had finished there (its player went to the title from the end of
+       the game), while this one is still playing out the last shot or about to apply it: carry on here until
+       the game ends too, so the result counts on both, then say they left. The link may drop in the meantime
+       (the other has closed it); everything needed has already arrived. At most 15 seconds, in case it never
+       ends here (a desync): then it is the not-counted quit as before. */
+    if (!net_over && md_net.peer_quit && md_net.peer_quit_done && game_phase(&game) != PHASE_FRAME_OVER &&
+        net_catch_up < 15 * (SYS_isPAL() ? 50 : 60)) {
+        if (net_catch_up++ == 0) set_msg(" THE OTHER CONSOLE LEFT - FINISHING THE GAME");
+        return;
+    }
     if (!net_over && (md_net.lost || md_net.peer_quit)) {
         net_over = TRUE;
         if (paused) pause_close();

@@ -71,6 +71,7 @@ typedef struct {
     bool     peer_has; uint16_t peer_ev; uint32_t peer_hash;
     bool     pend_has; uint16_t pend_ev; net_act_t pend;   /* the other console's next action */
     bool     peer_paused, peer_quit, lost;
+    bool     peer_quit_done;          /* the other console left after the game had finished there */
     uint32_t desyncs;
     uint16_t checked_ev;             /* the action whose checksums were compared last (0xFFFF none) */
     bool     want_state;             /* host: the front end should pack its state and send it */
@@ -119,6 +120,7 @@ void net_send_pause(net_t *t, bool paused);
 void net_send_aim(net_t *t, const uint8_t *p, uint8_t n);
 uint8_t net_aim(net_t *t, uint8_t *p);
 void net_send_quit(net_t *t);
+void net_send_quit_done(net_t *t);   /* quit after the game finished: the other may still be playing out the end */
 
 /* a resync: the host, when net_need_state, packs its game+table into t->stage and calls net_send_state;
  * the joiner, when net_state_ready, unpacks t->stage and calls net_state_taken with the new checksum */
