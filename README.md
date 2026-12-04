@@ -717,6 +717,11 @@ CHANGES
 - 3-ball: a tie is played off by the tied players (it used to go to the first seat, the host on the link).
 - The game saves once, at its end (A next game, C title, A after the link closed), not after every shot.
 - LINK PLAY: the winner's message waits until both consoles agree, like the A/C prompt.
+- A tournament is saved with every game (save_t.tn, SAVE_VERSION 5: 3,500 of the bank's 4,096 bytes), so it
+  can be finished another day (the main menu shows TOURNAMENT (IN PROGRESS)); each save's stats page shows
+  TOURNAMENT played / won / lost (profile_t tourney_played, tourney_won: in what were padding bytes).
+- Aim guide on a reward table or skin: drawn white with a dark edge (PAL3 13/12) instead of the highlight,
+  which got lost on light or busy cloth.
 - Splash: eight balls carry P R E S E N T S onto the table (the eighth a yellow stripe); the small PRESENTS
   text under them is gone.
 

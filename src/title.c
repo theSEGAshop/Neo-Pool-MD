@@ -308,7 +308,7 @@ void title_enter(void)
     PAL_setColors(0, ta_bg_pal, 32, CPU);
     PAL_setColors(32, ta_pal2, 16, CPU);
     PAL_setColors(48, ta_pal3, 16, CPU);
-    if (tourney.on) go(TS_TTABLE);                     /* back from a tournament game: its table */
+    if (tourney.on && tourney.playing) go(TS_TTABLE);  /* back from a tournament game: its table (not at power-on) */
 }
 
 
@@ -534,7 +534,8 @@ static void draw_menu(const save_t *sv)
     put_centre(17, mode_desc[mode]);
     /* TOURNAMENT, STATS and OPTIONS: the last rows of the menu, reached with up/down like the others */
     const u8 tr = (u8)(n + 1), st = (u8)(n + 2), op = (u8)(n + 3);
-    if (setup_row == tr) put_centre_hi(23, "> TOURNAMENT <"); else put_centre(23, "TOURNAMENT");
+    const char *tn_label = tourney.on ? "TOURNAMENT (IN PROGRESS)" : "TOURNAMENT";
+    if (setup_row == tr) { mini_snprintf(l, sizeof l, "> %s <", tn_label); put_centre_hi(23, l); } else put_centre(23, tn_label);
     if (setup_row == st) put_centre_hi(25, "> STATS <"); else put_centre(25, "STATS");
     const char *tv = SYS_isPAL() ? "PAL" : "NTSC";     /* bottom left: the console's mode; bottom right: the version */
     centre_corners(27, setup_row == op ? "> OPTIONS <" : "OPTIONS", tv, NP_VERSION, setup_row == op);
@@ -734,6 +735,9 @@ static void draw_stats(const save_t *sv)
             const mode_stat_t *ms = &p->mode[m];
             mini_snprintf(row[1 + k], 40, "   %-11s%5u%5u%5u%5u", shortn[m], ms->played, ms->won, ms->lost, ms->best);
         }
+        if (stats_page == 3)                          /* tournaments: finished as an entrant, won, lost */
+            mini_snprintf(row[7], 40, "   %-11s%5u%5u%5u%5s", "TOURNAMENT", p->tourney_played, p->tourney_won,
+                          p->tourney_played > p->tourney_won ? p->tourney_played - p->tourney_won : 0, "-");
         mini_snprintf(row[8], 40, "   BEST: TOP SCORE ROT/14.1/1P");
         mini_snprintf(row[9], 40, "   FEWEST STROKES 3-BALL, ELSE");
         mini_snprintf(row[10], 40, stats_page == 3 ? "   BEST RUN. LINK: CABLE + ONLINE" : "   BEST RUN");
@@ -752,7 +756,7 @@ static u8 intro_page, intro_wait;
 static const char *const intro_text[INTRO_PAGES][11] = {   /* 29 characters at most: inside the panel */
     { "YOU HAVE 10 SAVE SLOTS.", "", "A SAVE IS A PERSON OR A CPU", "PLAYER, WITH ITS OWN STATS", "AND RANKING.", "",
       "ANYONE CAN PLAY AS ANY SAVE,", "AND CPU SAVES CAN TAKE THE", "CPU SEATS.", "", "" },
-    { "STATS ARE KEPT AFTER EVERY", "SHOT AND EVERY GAME. QUITTING", "A GAME COUNTS AS ABANDONED,", "NOT LOST.", "",
+    { "STATS ARE SAVED WHEN A GAME", "ENDS. QUITTING A GAME COUNTS", "AS ABANDONED, NOT LOST.", "", "",
       "EVERY SAVE HAS A PASSCODE OF", "4 TO 6 PRESSES (D-PAD, A, B,", "C). IT IS ONLY NEEDED TO", "EDIT OR ERASE THAT SAVE.", "", "" },
     { "THE FIRST SAVE MADE IS THE", "MASTER. THE MASTER PASSCODE", "CAN DELETE ANY SAVE, OR WIPE", "THEM ALL FROM", "OPTIONS > MEMORY.", "",
       "", "WRITE YOUR PASSCODES DOWN!", "", "", "" },
@@ -1492,6 +1496,7 @@ static void tsu_input(u16 pressed, s8 d, save_t *sv)
     if ((pressed & K_START) && tsu_n >= 2) {
         tn_start(&tourney, tsu_mode, tsu_fmt, (u8)(1 + 2 * tsu_bo), tsu_n, tsu_ent);
         tn_quit_ask = FALSE;
+        save_write(sv);                                /* kept from the start (save_t.tn, via main.c's hook) */
         sfx_ui(UI_SELECT);
         go(TS_TTABLE);
     }
@@ -1574,13 +1579,12 @@ static void draw_ttable(const save_t *sv)
 /* the table's frame: TRUE when a game of the next match starts (main.c plays it with tourney.playing) */
 static bool ttable_input(u16 pressed, save_t *sv)
 {
-    (void)sv;
     if (tn_over(&tourney)) {
-        if (pressed & (K_A | K_B | K_START)) { tourney.on = FALSE; sfx_ui(UI_MOVE); go(TS_MENU); }
+        if (pressed & (K_A | K_B | K_START)) { tourney.on = FALSE; save_write(sv); sfx_ui(UI_MOVE); go(TS_MENU); }
         return FALSE;
     }
     if (tn_quit_ask) {
-        if (pressed & K_B) { tourney.on = FALSE; tn_quit_ask = FALSE; sfx_ui(UI_MOVE); go(TS_MENU); }
+        if (pressed & K_B) { tourney.on = FALSE; tn_quit_ask = FALSE; save_write(sv); sfx_ui(UI_MOVE); go(TS_MENU); }
         else if (pressed & (K_A | K_START)) { tn_quit_ask = FALSE; sfx_ui(UI_MOVE); }
         return FALSE;
     }
@@ -1811,7 +1815,11 @@ bool title_frame(u16 pressed, save_t *sv)
         if (pressed & K_DOWN) { setup_row = (u8)((setup_row + 1) % rows); sfx_ui(UI_MOVE); }
         const bool on_tour = setup_row == row_tour;
         const bool on_stats = setup_row == row_stats || on_tour, on_opts = setup_row == row_opts;   /* (no left/right) */
-        if (on_tour && (pressed & (K_A | K_START))) { tsu_open(sv); sfx_ui(UI_SELECT); go(TS_TSETUP); break; }
+        if (on_tour && (pressed & (K_A | K_START))) {   /* one in progress (saved last time): its table */
+            sfx_ui(UI_SELECT);
+            if (tourney.on) { tn_quit_ask = FALSE; go(TS_TTABLE); } else { tsu_open(sv); go(TS_TSETUP); }
+            break;
+        }
         if (on_opts && (pressed & (K_A | K_START))) { opt_row = 0; sfx_ui(UI_SELECT); go(TS_OPTIONS); break; }   /* (C no longer jumps here) */
         if (d && !on_stats && !on_opts) {
             const bool was_mode = setup_row == 0;

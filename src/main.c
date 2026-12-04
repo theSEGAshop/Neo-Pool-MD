@@ -373,6 +373,18 @@ static u16 shrink_tile(u8 id, u8 st) { return numbered ? (u16)(17 + shown_ball(i
 
 #define ATTR_BALL(t) TILE_ATTR_FULL(PAL1, TRUE, FALSE, FALSE, tile_balls + (t))
 #define ATTR_FX(t)   TILE_ATTR_FULL(PAL3, TRUE, FALSE, FALSE, tile_fx + (t))
+/* The aim guide's dots and ghost ball brighten the cloth under them (the highlight operator). On a reward
+ * table or skin the cloth can already be light or busy, and the guide got lost in it; there it is drawn
+ * instead in white with a dark edge (PAL3 colours 13 and 12, unused otherwise) - tile_guide: dot, ghost ring,
+ * small dot in that order, FT_DOT..FT_SMALL. */
+static u16 tile_guide;
+static bool look_cloth;              /* a reward table colour or skin is on the cloth */
+#define ATTR_GUIDE(t) (look_cloth ? TILE_ATTR_FULL(PAL3, TRUE, FALSE, FALSE, tile_guide + (t) - FT_DOT) : ATTR_FX(t))
+static const u32 guide_tiles[3 * 8] = {
+    0x00000000, 0x00000000, 0x00CCCC00, 0x00CDDC00, 0x00CDDC00, 0x00CCCC00, 0x00000000, 0x00000000,   /* dot */
+    0x000DD000, 0x0DDCCDD0, 0x0DC00CD0, 0xDC0000CD, 0xDC0000CD, 0x0DC00CD0, 0x0DDCCDD0, 0x000DD000,   /* ghost */
+    0x00000000, 0x00000000, 0x00CCCC00, 0x00CDDC00, 0x00CDDC00, 0x00CCCC00, 0x00000000, 0x00000000,   /* small */
+};
 
 /* Rolling stripes (numbered set, balls shown as 9-15). Each ball id has its own VRAM tile (tile_roll + id),
  * rewritten from ts_balls_roll (tools/gen_gfx.py gen_balls_roll) when its frame changes: 4 travel axes x 16
@@ -594,7 +606,7 @@ static void guide_draw_front(const guide_t *g, bool fine)
     if (!g->show) return;
     s16 gx = TABLE_LEFT + (s16)((g->gx + 32) >> 6), gy = TABLE_TOP + (s16)((g->gy + 32) >> 6);
     if (g->hit >= 0) {
-        spr_add(gx - 4, gy - 4, ATTR_FX(FT_GHOST));
+        spr_add(gx - 4, gy - 4, ATTR_GUIDE(FT_GHOST));
         /* object ball's line of travel: from the ghost ball centre through the object ball */
         const ball_t *b = &table.balls[(u8)g->hit];
         s32 bx = b->x >> 10, by = b->y >> 10;
@@ -605,7 +617,7 @@ static void guide_draw_front(const guide_t *g, bool fine)
         for (s16 k = 1; k <= n; k++) {
             s32 px = bx + nx * (k * 5) / 6, py = by + ny * (k * 5) / 6;
             if (px < 0 || py < 0 || px > (TABLE_W >> 10) || py > (TABLE_H >> 10)) break;
-            spr_add(TABLE_LEFT + (s16)((px + 32) >> 6) - 4, TABLE_TOP + (s16)((py + 32) >> 6) - 4, ATTR_FX(FT_SMALL));
+            spr_add(TABLE_LEFT + (s16)((px + 32) >> 6) - 4, TABLE_TOP + (s16)((py + 32) >> 6) - 4, ATTR_GUIDE(FT_SMALL));
         }
         /* fine aim: the cue ball's stun line after contact (the tangent line, 90 degrees to the object
          * ball's line, on the aim's side); not drawn for a near full-ball hit, where the cue ball stops */
@@ -615,7 +627,7 @@ static void guide_draw_front(const guide_t *g, bool fine)
             for (s16 k = 1; k <= 3; k++) {
                 s32 px = g->gx + tx * (k * 6) / 5, py = g->gy + ty * (k * 6) / 5;
                 if (px < 0 || py < 0 || px > (TABLE_W >> 10) || py > (TABLE_H >> 10)) break;
-                spr_add(TABLE_LEFT + (s16)((px + 32) >> 6) - 4, TABLE_TOP + (s16)((py + 32) >> 6) - 4, ATTR_FX(FT_SMALL));
+                spr_add(TABLE_LEFT + (s16)((px + 32) >> 6) - 4, TABLE_TOP + (s16)((py + 32) >> 6) - 4, ATTR_GUIDE(FT_SMALL));
             }
         }
     }
@@ -668,7 +680,7 @@ static void guide_draw_dots(const guide_t *g)
             for (; d - start < stop; d += sp) {
                 s32 f = (d - start) >> 6;                         /* px along this part */
                 s32 x = g->pts[i][0] + ((ux * f) >> 8), y = g->pts[i][1] + ((uy * f) >> 8);
-                spr_add(TABLE_LEFT + (s16)((x + 32) >> 6) - 4, TABLE_TOP + (s16)((y + 32) >> 6) - 4, ATTR_FX(FT_DOT));
+                spr_add(TABLE_LEFT + (s16)((x + 32) >> 6) - 4, TABLE_TOP + (s16)((y + 32) >> 6) - 4, ATTR_GUIDE(FT_DOT));
             }
         }
         start += L;
@@ -736,6 +748,7 @@ static void look_apply(u8 id)
     const item_t *it = items_get(id);
     const u8 *p = look_buf, *e = look_buf + it->len;
     if (it->type == IT_CUE || p[0] != ITEM_ART_VERSION) return;   /* made for other table art: left out */
+    if (it->type == IT_TABLE || it->type == IT_SKIN) look_cloth = TRUE;   /* the guide drawn solid on it */
     const u8 ncol = p[1]; p += 2;
     if (p + ncol * 3 > e) return;
     for (u8 k = 0; k < ncol; k++, p += 3) if (p[0] < 16) PAL_setColor(p[0], (u16)(p[1] << 8 | p[2]));
@@ -770,7 +783,7 @@ static u8 random_owned(u8 type, u8 slot)          /* the demo: any of the master
 /* the table and the carpet: the first seat with a save of ours chooses (the demo: the master's, at random) */
 static void looks_apply(void)
 {
-    lk_n = 0; look_used = 0;
+    lk_n = 0; look_used = 0; look_cloth = FALSE;
     if (!items_ok()) return;
     u8 tab = 0, car = 0;
     if (demo) {
@@ -1273,12 +1286,25 @@ static void shot_message(void)
  * game is in the one save record, so that is one write however many there are. A console switched off
  * mid-game loses that game (as the settings changed in its pause menu, which go with the same write). */
 
+/* every save carries the tournament as it stands (save_t.tn), so it can be finished another day */
+static void tourney_to_save(save_t *s) { s->tn = tourney; s->tn.playing = FALSE; }
+
 static void stats_after_shot(void)
 {
     stats_shot(&save, &sctx, &game);
     if (game_phase(&game) == PHASE_FRAME_OVER) {
         stats_game_end(&save, &sctx, &game);
-        if (tourney.playing) tn_match_over = tn_record(&tourney, game_winner(&game) == 0);
+        if (tourney.playing) {
+            tn_match_over = tn_record(&tourney, game_winner(&game) == 0);
+            if (tn_over(&tourney)) {                   /* it's won: every entrant's TOURNAMENTS line */
+                for (u8 i = 0; i < tourney.n; i++) {
+                    profile_t *pr = &save.prof[tourney.ent[i]];
+                    if (pr->used && pr->tourney_played < 255) pr->tourney_played++;
+                }
+                profile_t *ch = &save.prof[tourney.ent[tourney.champion]];
+                if (ch->used && ch->tourney_won < 0xFFFF) ch->tourney_won++;
+            }
+        }
     }
 }
 
@@ -1299,6 +1325,7 @@ static void load_graphics(void)
     group_colours = game.cfg.mode == GM_CUTTHROAT;
     tile_balls = numbered ? tile_balls_us : tile_balls_en;
     tile_fx = idx;    VDP_loadTileSet(&ts_fx, tile_fx, DMA);   idx += ts_fx.numTile;
+    tile_guide = idx; VDP_loadTileData(guide_tiles, tile_guide, 3, DMA); idx += 3;   /* the guide on reward cloth */
     tile_hud = idx;   VDP_loadTileSet(&ts_hud, tile_hud, DMA); idx += ts_hud.numTile;
     tile_roll = idx;  idx += NUM_BALLS;                        /* filled by roll_update */
     for (u8 id = 0; id < NUM_BALLS; id++) roll_shown[id] = 0xFFFF;
@@ -1325,6 +1352,8 @@ static void load_graphics(void)
     PAL_setPalette(PAL1, numbered ? pal_balls_us.data : pal_balls.data, DMA);
     PAL_setPalette(PAL2, pal_hud.data, DMA);
     PAL_setPalette(PAL3, pal_fx.data, DMA);
+    PAL_setColor(3 * 16 + 12, RGB24_TO_VDPCOLOR(0x202020));   /* the guide on reward cloth: dark edge */
+    PAL_setColor(3 * 16 + 13, RGB24_TO_VDPCOLOR(0xEEEEEE));   /* ... and white */
 
     VDP_resetSprites();
     spr_n = 0;
@@ -1577,10 +1606,10 @@ static void back_to_title(void)
         net_close(&md_net); link_md_close();
         netplay = FALSE; net_over = FALSE;
     }
-    tourney.playing = FALSE;                          /* a tournament: title_enter shows its table (a game left */
-    app = APP_SETUP;                                  /* unfinished is not a result: the match carries on there) */
-    idle_frames = 0;
+    app = APP_SETUP;                                  /* a tournament game: title_enter shows its table (a game */
+    idle_frames = 0;                                  /* left unfinished is not a result: the match carries on) */
     title_enter();
+    tourney.playing = FALSE;
     music_title();
     set_msg("");
 }
@@ -2510,6 +2539,10 @@ static void aim_watch(void)
 static void app_init(void)
 {
     save_load(&save);                                  /* profiles, stats, last settings (blank SRAM: defaults) */
+    tourney = save.tn;                                 /* a tournament left part-way: carried on from its table */
+    tourney.playing = FALSE;
+    if (tourney.on && (tourney.n < 2 || tourney.n > TN_MAX || tourney.nm > TN_MATCHES || tourney.cur > tourney.nm)) tourney.on = FALSE;
+    save_before_write = tourney_to_save;
     items_open();                                      /* reward items, after the saves (src/items.h) */
     game_init(&game, &save.cfg[GM_ENGLISH]);
     app = APP_SETUP;

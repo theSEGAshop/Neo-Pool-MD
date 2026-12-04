@@ -475,16 +475,16 @@ static void ms_draw_sprites(void)
         case MK_RING: {
             static const s8 rc[8][2] = { {16,0}, {11,11}, {0,16}, {-11,11}, {-16,0}, {-11,-11}, {0,-16}, {11,-11} };
             for (int j = 0; j < 8; j++)
-                spr_add((s16)(MS_TX(k->x) + rc[j][0] * k->r / 16 - 4), (s16)(MS_TY(k->y) + rc[j][1] * k->r / 16 - 4), ATTR_FX(FT_SMALL));
-            spr_add(MS_TX(k->x) - 4, MS_TY(k->y) - 4, ATTR_FX(FT_DOT));
+                spr_add((s16)(MS_TX(k->x) + rc[j][0] * k->r / 16 - 4), (s16)(MS_TY(k->y) + rc[j][1] * k->r / 16 - 4), ATTR_GUIDE(FT_SMALL));
+            spr_add(MS_TX(k->x) - 4, MS_TY(k->y) - 4, ATTR_GUIDE(FT_DOT));
             break; }
         case MK_POCKET:
-            if (anim_tick & 16) spr_add(MS_TX(k->x) - 4, MS_TY(k->y) - 4, k->seat < MG_SEATS ? ball_attr((u8)(1 + k->seat)) : ATTR_FX(FT_GHOST));
+            if (anim_tick & 16) spr_add(MS_TX(k->x) - 4, MS_TY(k->y) - 4, k->seat < MG_SEATS ? ball_attr((u8)(1 + k->seat)) : ATTR_GUIDE(FT_GHOST));
             break;
         case MK_DANGER:
             if ((anim_tick & (k->seat ? 4 : 16)) || mg.game != MG_POTATO) spr_add(MS_TX(k->x) - 4, MS_TY(k->y) - 4, ATTR_FX(FT_BADRING));
             break;
-        default: spr_add(MS_TX(k->x) - 4, MS_TY(k->y) - 4, ATTR_FX(FT_GHOST)); break;
+        default: spr_add(MS_TX(k->x) - 4, MS_TY(k->y) - 4, ATTR_GUIDE(FT_GHOST)); break;
         }
     }
     /* aims: our people, and our CPUs once they have decided */

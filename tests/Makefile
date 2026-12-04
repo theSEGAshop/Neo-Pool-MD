@@ -32,8 +32,8 @@ modes_test: modes_test.c $(CORE) ../src/*.h
 	$(CC) $(CFLAGS) -Wextra -I../src -o $@ modes_test.c $(CORE)
 modes: modes_test
 	./modes_test
-stats_test: stats_test.c ../src/stats.c $(CORE) ../src/*.h
-	$(CC) $(CFLAGS) -Wextra -I../src -o $@ stats_test.c ../src/stats.c $(CORE)
+stats_test: stats_test.c ../src/stats.c ../src/tourney.c $(CORE) ../src/*.h
+	$(CC) $(CFLAGS) -Wextra -I../src -o $@ stats_test.c ../src/stats.c ../src/tourney.c $(CORE)
 stats: stats_test
 	./stats_test
 title_test: title/title_test.c ../src/title.c ../src/stats.c ../src/items.c ../src/tourney.c $(CORE) ../src/*.h

@@ -137,9 +137,11 @@ bool save_load(save_t *s)
 }
 
 uint16_t save_flash;
+void (*save_before_write)(save_t *s);
 
 bool save_write(save_t *s)
 {
+    if (save_before_write) save_before_write(s);
     _Static_assert(sizeof(save_t) <= SAVE_BANK_SIZE, "save does not fit a bank");
     s->magic = SAVE_MAGIC; s->version = SAVE_VERSION; s->size = (uint16_t)sizeof *s;
     s->seq++;
