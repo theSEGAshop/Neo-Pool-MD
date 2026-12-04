@@ -707,6 +707,18 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-04 (night) - V0.9.2
+- TOURNAMENT (main menu, above STATS): up to 8 saves (people or CPU saves) in one mode (not practice or
+  3-player cut-throat), KNOCKOUT (byes for the top seeds) or LEAGUE (match wins, then game difference), each
+  match 1 game or best of 3 / 5 / 7. The table between matches; A plays the next game of a match, C goes back
+  to the table; CPU v CPU matches play themselves. src/tourney.c, tests/tourney_test.c.
+- LINK PLAY killer for up to 8 players: 4 a console, a Sega Team Player in port 1 for a pad each (the EA 4-Way
+  Play needs both ports, and port 2 is the link). Compact top row and PLAYERS page for 5-8 seats.
+- 3-ball: a tie is played off by the tied players (it used to go to the first seat, the host on the link).
+- The game saves once, at its end (A next game, C title, A after the link closed), not after every shot.
+- LINK PLAY: the winner's message waits until both consoles agree, like the A/C prompt.
+- Splash: eight balls carry P R E S E N T S onto the table (the eighth a yellow stripe).
+
 2026-12-04 (evening) - V0.9.1
 - Splash: "Studi" and the last s respaced so the 8-ball has the same gap each side; the shine that crosses
   the name now lights only the letters, not the cloth (drawn each frame from a letter mask).

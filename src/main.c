@@ -43,6 +43,7 @@
 #include "items.h"
 #include "demo.h"
 #include "link_md.h"
+#include "tourney.h"
 
 #define snprintf mini_snprintf
 
@@ -1203,6 +1204,9 @@ static void draw_hud(void)
     if (demo) { snprintf(demo_help, sizeof demo_help, " DEMO: %s - ANY BUTTON", game_mode_name(game.cfg.mode)); help = demo_help; }
     else if (paused) help = pm_page != PM_NONE ? "" : pause_confirm ? "U/D SELECT  A: OK  B: BACK" : "U/D SELECT  A: OK  START/B: RESUME";
     else if (ph == PHASE_FRAME_OVER && !over_agreed()) help = "WAITING FOR THE OTHER CONSOLE...";  /* LINK PLAY */
+    else if (ph == PHASE_FRAME_OVER && tourney.playing)                       /* TOURNAMENT */
+        help = tn_match_over ? (all_cpu() ? "MATCH OVER - THE TABLE IN A MOMENT" : "MATCH OVER   A: TOURNAMENT TABLE")
+                             : (all_cpu() ? "NEXT GAME IN A MOMENT  C: TABLE" : "A: NEXT GAME   C: TOURNAMENT");
     else if (ph == PHASE_FRAME_OVER) help = all_cpu() ? "NEXT GAME IN A MOMENT  A: NOW  C: TITLE" : "A: NEXT GAME   C: TITLE";
     else if (watching_turn()) {                        /* the other console's player */
         static char wbuf[40];
@@ -1264,10 +1268,18 @@ static void shot_message(void)
  * (back_to_title: C, a pause-menu quit, A after the link closed) and between demo games. Every profile in the
  * game is in the one save record, so that is one write however many there are. A console switched off
  * mid-game loses that game (as the settings changed in its pause menu, which go with the same write). */
+/* TOURNAMENT: a game of tourney's current match is on the table (seat 0 its first entrant, seat 1 the
+ * second); tn_match_over once a result has settled the match (then A/C go back to the tournament's table) */
+static bool tn_match_over;
+static u8 tn_seat[2];                 /* the match's two saves (kept: tn_record moves the tournament on) */
+
 static void stats_after_shot(void)
 {
     stats_shot(&save, &sctx, &game);
-    if (game_phase(&game) == PHASE_FRAME_OVER) stats_game_end(&save, &sctx, &game);
+    if (game_phase(&game) == PHASE_FRAME_OVER) {
+        stats_game_end(&save, &sctx, &game);
+        if (tourney.playing) tn_match_over = tn_record(&tourney, game_winner(&game) == 0);
+    }
 }
 
 /* ------------------------------------------------------------------ graphics init */
@@ -1458,7 +1470,9 @@ static int8_t seat_save(int p)
 {
     if (p < 0 || p >= GM_MAX_PLAYERS || p >= game_seats(&game)) return -1;
     if (netplay && !net_seat_local(&md_net, p)) return -1;        /* the other console's: its own stats */
-    u8 s = netplay ? md_net.seat[p].save : demo ? demo_g.seat[p] : p < GM_LOCAL_PLAYERS ? save.seat_profile[p] : 0xFF;
+    u8 s = netplay ? md_net.seat[p].save : demo ? demo_g.seat[p] :
+           tourney.playing ? (p < 2 ? tn_seat[p] : 0xFF) :
+           p < GM_LOCAL_PLAYERS ? save.seat_profile[p] : 0xFF;
     if (s >= NUM_PROFILES || !save.prof[s].used) return -1;
     return (save.prof[s].kind == PK_CPU) == (bool)game_seat_cpu(&game, p) ? (int8_t)s : -1;
 }
@@ -1512,7 +1526,16 @@ static void start_match(void)
     idle_frames = 0;
     game_config_t net_cfg;
     if (netplay) net_game_config(&md_net, &net_cfg);  /* the host's mode and rules, CPU seats marked */
-    game_init(&game, netplay ? &net_cfg : demo ? &demo_g.cfg : &save.cfg[save.mode]);
+    else if (tourney.playing && tn_current_match(&tourney)) {   /* a tournament match: its mode's rules, 2 seats */
+        const tn_match_t *m = tn_current_match(&tourney);
+        net_cfg = save.cfg[tourney.mode];
+        net_cfg.mode = tourney.mode;
+        net_cfg.players = 2;
+        tn_seat[0] = tourney.ent[m->a]; tn_seat[1] = tourney.ent[m->b];
+        net_cfg.cpu_mask = (u8)((save.prof[tn_seat[0]].kind == PK_CPU ? 1 : 0) | (save.prof[tn_seat[1]].kind == PK_CPU ? 2 : 0));
+        tn_match_over = FALSE;
+    } else tourney.playing = FALSE;
+    game_init(&game, netplay || tourney.playing ? &net_cfg : demo ? &demo_g.cfg : &save.cfg[save.mode]);
     for (int p = 0; p < GM_MAX_PLAYERS; p++) {         /* a CPU save plays at its own level */
         const int8_t s = seat_save(p);
         if (s >= 0 && save.prof[s].kind == PK_CPU) game.cpu_seat_level[p] = (int8_t)save.prof[s].cpu_level;
@@ -1554,7 +1577,8 @@ static void back_to_title(void)
         net_close(&md_net); link_md_close();
         netplay = FALSE; net_over = FALSE;
     }
-    app = APP_SETUP;
+    tourney.playing = FALSE;                          /* a tournament: title_enter shows its table (a game left */
+    app = APP_SETUP;                                  /* unfinished is not a result: the match carries on there) */
     idle_frames = 0;
     title_enter();
     music_title();
@@ -2173,6 +2197,10 @@ static void play_input(u16 pad, u16 pressed)
         return;
     }
     if (ph == PHASE_FRAME_OVER) {
+        if (tourney.playing && tn_match_over) {       /* TOURNAMENT: the match is decided - its table */
+            if (pressed & (K_A | K_C | K_START)) { sfx_ui(UI_SELECT); back_to_title(); }
+            return;
+        }
         if (!over_agreed()) return;                   /* LINK PLAY: not until both consoles agree on the result */
         if (pressed & (K_A | K_START)) {
             if (netplay && !md_net.host) { set_msg(" THE HOST STARTS THE NEXT FRAME"); return; }
@@ -2407,6 +2435,7 @@ static void auto_next(void)
     if (++over_frames < demo_secs(AUTO_NEXT_SECONDS)) return;
     over_frames = 0;
     sfx_ui(UI_SELECT);
+    if (tourney.playing && tn_match_over) { back_to_title(); return; }   /* a CPU v CPU match: on to the table */
     act_next();
 }
 
