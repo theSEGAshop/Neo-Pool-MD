@@ -521,7 +521,7 @@ static void draw_menu(const save_t *sv)
     put_centre(17, mode_desc[mode]);
     /* TOURNAMENT, LINK PLAY and OPTIONS: the last rows of the menu, reached with up/down like the others; one
        block in the middle of the screen, the words lined up on the left and '>' marking the chosen one */
-    const u8 tr = (u8)(n + 1), lp = (u8)(n + 2), op = (u8)(n + 3);
+    const u8 tr = (u8)(n + 1);                         /* then LINK PLAY (n + 2) and OPTIONS (n + 3) */
     const char *lab[3] = { tourney.on ? "TOURNAMENT (ON)" : "TOURNAMENT", "LINK PLAY", "OPTIONS" };
     u8 w = 0;
     for (u8 k = 0; k < 3; k++) { u8 m = 0; while (lab[k][m]) m++; if (m > w) w = m; }
