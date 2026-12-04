@@ -1250,12 +1250,13 @@ static void nl_pick_step(const save_t *sv, u8 k, s8 d)
 static void nl_seat_of(const save_t *sv, u8 v, net_seat_t *o)
 {
     for (u8 i = 0; i < NET_NAME; i++) o->name[i] = ' ';
-    o->save = 0xFF; o->cpu = 0; o->level = 0;
+    o->save = 0xFF; o->cpu = 0; o->level = 0; o->cue = 0;
     if (v >= NL_CPU0) { o->cpu = 1; o->level = (u8)(v - NL_CPU0); }
     else if (v > 0 && sv->prof[v - 1].used) {
         const profile_t *p = &sv->prof[v - 1];
         for (u8 i = 0; i < NET_NAME; i++) o->name[i] = p->name[i];
         o->save = (u8)(v - 1); o->cpu = p->kind == PK_CPU; o->level = p->cpu_level >= CPU_LEVELS ? CPU_LEVELS - 1 : p->cpu_level;
+        o->cue = p->it_cue;
     }
 }
 

@@ -830,8 +830,12 @@ static u8 cue_strike;              /* frames left of the strike after a shot */
 static void draw_cue(bool want, fx dx, fx dy, s16 pull)
 {
     if (want && cue_out >= CUE_GONE && !cue_strike) {          /* about to slide in: the shooter's own cue */
-        const int8_t sv = seat_save(game_current(&game));
-        cue_use(sv >= 0 ? save.prof[sv].it_cue : 0);
+        const int cur = game_current(&game);
+        const int8_t sv = seat_save(cur);
+        u8 cue = sv >= 0 ? save.prof[sv].it_cue : 0;
+        if (netplay && cur >= 0 && cur < GM_MAX_PLAYERS && !net_seat_local(&md_net, cur))
+            cue = md_net.seat[cur].cue;                  /* the other console's player: theirs, if we have it too */
+        cue_use(cue);
     }
     if (want) {
         cue_ux = -dx; cue_uy = -dy;

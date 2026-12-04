@@ -715,6 +715,9 @@ CHANGES
 - The cue stick shows for CPU players too: once a CPU has chosen its shot it slides in along the aim, draws
   back for the power over half a second, jabs and slides away (ours, the other console's on the link, and
   the demo's).
+- LINK PLAY: each seat's reward cue goes over with the lobby's seats (net_seat_t.cue; the CPU flag and level
+  now share one byte, so 4 seats still fit a packet); the other console's player shows their own cue if
+  this cartridge has that item too, else the game's own. Both consoles need this build.
 
 2026-12-04 (night) - V0.9.2
 - TOURNAMENT (main menu, above STATS): up to 8 saves (people or CPU saves) in one mode (not practice or
