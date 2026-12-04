@@ -1,6 +1,6 @@
 # Builds the game ROM on a Windows machine with SGDK 2.11 (the same SGDK and the same build.bat as on the PC),
-# padded to 3 MB by build.bat (tools/neopool_pad_rom.py), on every change to the game:
-#   - the run's "neopool_rom" download holds neopool-md.bin, the 3 MB ROM for a flash cart
+# padded to 2 MB by build.bat (tools/neopool_pad_rom.py), on every change to the game:
+#   - the run's "neopool_rom" download holds neopool-md.bin, the 2 MB ROM for a flash cart
 #   - on main, adapter/web/neopool.bin is replaced with it when it changed, so the link page's emulator always
 #     runs the newest game, and the "Link adapter" workflow is started to put it on the site (a workflow's own
 #     commit doesn't start other workflows by itself).
@@ -54,7 +54,7 @@ jobs:
           }
           Remove-Item sgdk.7z
 
-      - name: Build the ROM (build.bat, padded to 3 MB)
+      - name: Build the ROM (build.bat, padded to 2 MB)
         shell: cmd
         run: |
           echo SGDK at %GDK%
@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $rom = Get-Item out\rom.bin
-          if ($rom.Length -ne 3145728) { throw "out\rom.bin is $($rom.Length) bytes, not 3 MB" }
+          if ($rom.Length -ne 2097152) { throw "out\rom.bin is $($rom.Length) bytes, not 2 MB" }
           $b = [IO.File]::ReadAllBytes($rom.FullName)
           $sega = [Text.Encoding]::ASCII.GetString($b, 0x100, 4)
           if ($sega -ne 'SEGA') { throw "no SEGA header at 0x100" }
@@ -88,7 +88,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add adapter/web/neopool.bin
-          git commit -m "game: rebuilt adapter/web/neopool.bin (SGDK 2.11, 3 MB) from ${GITHUB_SHA::7}"
+          git commit -m "game: rebuilt adapter/web/neopool.bin (SGDK 2.11, 2 MB) from ${GITHUB_SHA::7}"
           echo "Other files the build changed (left out of the commit):"; git status --short
           git checkout -- . && git clean -fdq -- src res inc    # SGDK refreshes src/boot etc.: not ours to commit
           git pull --rebase origin main

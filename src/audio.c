@@ -145,8 +145,8 @@ static u32 music_elapsed(void)
 static u16 duck_timer;
 static u16 rng = 0xACE1;
 
-static u16 fm_level(void)  { return mc->volume == MV_HIGH ? 72 : 36; }   /* music sits under the effects */
-static u16 psg_level(void) { return mc->volume == MV_HIGH ? 70 : 35; }
+static u16 fm_level(void)  { return 72; }   /* music sits under the effects (MUSIC is ON or OFF) */
+static u16 psg_level(void) { return 70; }
 
 /* One PCM start per frame at most: XGM2_playPCMEx takes the Z80 bus and, if the driver hasn't taken
  * the previous command yet, waits for it, which stalled the 68000 during the break. A second sound in
@@ -242,7 +242,7 @@ void audio_bind(music_cfg_t *m)
 {
     mc = m ? m : &mc_default;
     if (mc->timer < 1 || mc->timer > 4) mc->timer = 3;
-    if (mc->volume > MV_HIGH) mc->volume = MV_HIGH;
+    if (mc->volume != MV_OFF) mc->volume = MV_HIGH;    /* music is ON (HIGH) or OFF: an old LOW is ON */
     if (mc->sfx != MV_OFF) mc->sfx = MV_HIGH;          /* effects are ON (HIGH) or OFF: an old LOW is ON */
 }
 

@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-"""neopool_pad_rom.py - pad a Neo-Pool MD (Mega Drive / Genesis) ROM up to 3 MB.
+"""neopool_pad_rom.py - pad a Neo-Pool MD (Mega Drive / Genesis) ROM up to 2 MB.
 
-Any ROM smaller than 3 MB is padded to exactly 3 MB (3,145,728 bytes), so the flash cart treats it the
-same way every time and the game's saves keep working as the ROM grows. A ROM that is already 3 MB is
-left as it is; one bigger than 3 MB is refused (padding can't make it smaller).
+Any ROM smaller than 2 MB is padded to exactly 2 MB (2,097,152 bytes), so the flash cart treats it the
+same way every time. 2 MB is the limit for the game: its save memory (SRAM) sits at the 2 MB mark, and on
+a ROM up to 2 MB it is simply always there (no switching it in and out over game data). A ROM that is
+already 2 MB is left as it is; one bigger is refused (padding can't make it smaller): trim the game.
+(--size can still pad to anything up to 3 MB.)
 
 The padding is 0xFF bytes (what an empty flash chip holds). The ROM header is kept correct for the new size:
-the "ROM end" address (header offset 0x1A4) becomes 0x2FFFFF and the checksum (0x18E) is worked out again.
+the "ROM end" address (header offset 0x1A4) becomes 0x1FFFFF and the checksum (0x18E) is worked out again.
 Nothing else in the header is touched, so the save (SRAM) settings stay exactly as the build made them.
 
 The original file is never changed unless you ask (--in-place). By default the padded copy is written next
-to it with "_3MB" added to the name: rom.bin -> rom_3MB.bin.
+to it with "_2MB" added to the name: rom.bin -> rom_2MB.bin.
 
 Use:
   Drag the ROM onto neopool_pad_rom.bat (Windows), or:
-  python neopool_pad_rom.py rom.bin                    -> rom_3MB.bin
+  python neopool_pad_rom.py rom.bin                    -> rom_2MB.bin
   python neopool_pad_rom.py rom.bin -o neopool.bin     -> neopool.bin
   python neopool_pad_rom.py rom.bin --in-place         -> pads rom.bin itself
-  python neopool_pad_rom.py rom.bin --size 2.5         -> pads to 2.5 MB instead (any size up to 3 MB)
+  python neopool_pad_rom.py rom.bin --size 3           -> pads to 3 MB instead (any size up to 3 MB)
 """
 import argparse
 import os
@@ -90,11 +92,11 @@ def human(n):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Pad a Neo-Pool MD ROM up to 3 MB (or any size up to 3 MB).")
+    ap = argparse.ArgumentParser(description="Pad a Neo-Pool MD ROM up to 2 MB (or any size up to 3 MB).")
     ap.add_argument("rom", help="the ROM to pad (e.g. out\\rom.bin)")
-    ap.add_argument("-o", "--output", help="where to write the padded ROM (default: <name>_3MB<ext> next to it)")
+    ap.add_argument("-o", "--output", help="where to write the padded ROM (default: <name>_2MB<ext> next to it)")
     ap.add_argument("--in-place", action="store_true", help="pad the ROM file itself instead of writing a copy")
-    ap.add_argument("--size", default="3", help="the size to pad to, up to 3 MB: 3, 2.5, 2MB, 3145728 ... (default 3 MB)")
+    ap.add_argument("--size", default="2", help="the size to pad to, up to 3 MB: 2, 2.5, 3MB, 2097152 ... (default 2 MB)")
     ap.add_argument("--pause", action="store_true", help=argparse.SUPPRESS)   # the .bat: keep the window open
     a = ap.parse_args(argv)
 
@@ -106,7 +108,7 @@ def main(argv=None):
     try:
         target = parse_size(a.size)
     except ValueError:
-        print("ERROR: --size %r isn't a size (try 3, 2.5 or 3MB)." % a.size)
+        print("ERROR: --size %r isn't a size (try 2, 2.5 or 3MB)." % a.size)
         return finish(2)
     if target > LIMIT:
         print("ERROR: %s is over the 3 MB limit this tool keeps to." % human(target))
@@ -133,7 +135,7 @@ def main(argv=None):
         dst = a.output
     else:
         base, ext = os.path.splitext(src)
-        label = "3MB" if target == LIMIT else ("%gMB" % (target / MB)).replace(".", "_")
+        label = ("%gMB" % (target / MB)).replace(".", "_")
         dst = "%s_%s%s" % (base, label, ext or ".bin")
     tmp = dst + ".tmp"
     with open(tmp, "wb") as f:                 # write the whole file first, then swap it in

@@ -791,7 +791,7 @@ static void draw_name(void)
 /* ---- options (C on the title): MUSIC for now ---- */
 static u8 opt_row, mus_row, lib_row, lib_top, gen_row, gen_top, cur_genre;
 static const char *const OPT_ITEM[] = { "MUSIC", "MEMORY", "LINK PLAY", "REWARDS", "LINK TEST" };
-static const char *const OPT_DESC[] = { "VOLUME, PLAY MODE AND SONGS", "SAVES: DELETE ONE, OR WIPE THEM ALL",
+static const char *const OPT_DESC[] = { "ON/OFF, PLAY MODE AND SONGS", "SAVES: DELETE ONE, OR WIPE THEM ALL",
                                         "TWO CONSOLES: CABLE OR ADAPTER, PORT 2",
                                         "PRIZES FROM NEO-POOL-MD-LINK",
                                         "CHECK THE LINK CABLE (PORT 2)" };
@@ -814,7 +814,6 @@ static void draw_options(void)
     put_line(27, "            B BACK");
 }
 
-static const char *const VOL_NAME[3] = { "OFF", "LOW", "HIGH" };
 
 static u8 songs_on(u8 g, u8 *total)                  /* g = 0xFF: the whole library */
 {
@@ -839,7 +838,7 @@ static void draw_music(const save_t *sv)
     for (u8 r = 0; r < 5; r++) {
         const char *label;
         switch (r) {
-        case 0: label = "VOLUME";        mini_snprintf(v, sizeof v, "%s", VOL_NAME[m->volume]); break;
+        case 0: label = "MUSIC";         mini_snprintf(v, sizeof v, "%s", m->volume == MV_OFF ? "OFF" : "ON"); break;
         case 1: label = "SOUND EFFECTS"; mini_snprintf(v, sizeof v, "%s", m->sfx == MV_OFF ? "OFF" : "ON"); break;
         case 2: label = "PLAY MODE";     mini_snprintf(v, sizeof v, "%s", m->shuffle ? "RANDOM" : "SEQUENTIAL"); break;
         case 3: label = "PLAY TIMER";    mini_snprintf(v, sizeof v, "%d MINUTE%s", m->timer, m->timer == 1 ? "" : "S"); break;
@@ -1732,7 +1731,7 @@ bool title_frame(u16 pressed, save_t *sv)
         if (pressed & K_DOWN) { mus_row = (u8)((mus_row + 1) % 5); sfx_ui(UI_MOVE); }
         if (d) {
             switch (mus_row) {
-            case 0: m->volume = (u8)((m->volume + 3 + d) % 3); music_apply(); break;
+            case 0: m->volume = m->volume == MV_OFF ? MV_HIGH : MV_OFF; music_apply(); break;
             case 1: m->sfx = m->sfx == MV_OFF ? MV_HIGH : MV_OFF; break;   /* ON / OFF (no LOW: XGM2 has no PCM volume) */
             case 2: m->shuffle = !m->shuffle; break;
             case 3: m->timer = (u8)(1 + (m->timer - 1 + 4 + d) % 4); break;
