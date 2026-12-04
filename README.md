@@ -636,12 +636,14 @@ See build-notes/BUILD.md. In short: `tools/setup_toolchain.sh` once, then `tools
 The ROM is out/rom.bin. The real builds are made on Windows with SGDK 2.11 (April 2025) by build.bat;
 tools/setup_toolchain.sh sets up a Linux toolchain (SGDK v2.00, GCC 14 m68k-elf) for cloud work. GitHub also
 builds it on every change to the game (.github/workflows/rom.yml: Windows, SGDK 2.11, the same build.bat): the
-run's "neopool_rom" download is the 3 MB ROM for a flash cart, and on main adapter/web/neopool.bin is kept
+run's "neopool_rom" download is the 2 MB ROM for a flash cart, and on main adapter/web/neopool.bin is kept
 current for the link page by itself. Put that ROM on the cart so the console and browser players run the
 same build. build.bat also pads
-it to 3 MB (tools/neopool_pad_rom.py, needs Python): the flash cart keeps the game's saves working at that
-size. To pad a ROM by hand: python tools/neopool_pad_rom.py out/rom.bin --in-place (any ROM under 3 MB;
---size for a smaller target; the header's ROM end and checksum are updated, the save settings untouched).
+it to 2 MB (tools/neopool_pad_rom.py, needs Python). 2 MB is the game's limit: the save memory sits at the
+2 MB mark, so on a ROM up to 2 MB it is always there; past 2 MB it would have to be switched in over game
+data (that broke saves on the Everdrive and could hang the music), so the build stops if the game grows past
+it. To pad a ROM by hand: python tools/neopool_pad_rom.py out/rom.bin --in-place (any ROM under 2 MB;
+--size for another target up to 3 MB; the header's ROM end and checksum are updated, the save settings untouched).
 
 Boot splash
 -----------
@@ -705,6 +707,12 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-04 - back under 2 MB, padded to 2 MB
+- 12 songs and the quiet sound-effect copies taken out (the game is 1.88 MB); MUSIC and SOUND EFFECTS are
+  ON / OFF in the Music options and the pause menu. The ROM is now padded to 2 MB, not 3 MB, so the save
+  memory no longer shares its addresses with game data.
+- A button held from skipping the splash no longer counts as a press on the title.
+
 2026-12-03 (evening) - ROM padded to 3 MB
 - tools/neopool_pad_rom.py pads a ROM under 3 MB to exactly 3 MB with 0xFF (or to any size up to 3 MB),
   updating the header's ROM end and checksum and leaving the save settings alone. build.bat now runs it
@@ -924,8 +932,10 @@ CHANGES
   Title C: OPTIONS > MUSIC (src/title.c; settings in the save, src/stats.h music_cfg_t; playback in
   src/audio.c). The library table in src/audio.c lists every song with its genre: add new songs at the
   end (the saved ON/OFF bits are by position). Version 1 saves are upgraded (profiles kept; MUSIC OFF
-  becomes VOLUME OFF). SOUND EFFECTS LOW plays quiet copies (res/sfx/low, tools/gen_sfx_low.py), as
-  XGM2 has no PCM volume.
+  becomes VOLUME OFF). MUSIC (the old VOLUME row) and SOUND EFFECTS are ON / OFF (XGM2 has no PCM volume; the quiet LOW copies were
+  removed 2026-12-04 to save ROM space, along with 12 songs: Jack The Rack, Glass Table, Velvet Horizon,
+  Chalk And Stars, Golden Break, Side Pocket Skies, Mirror Shot, Prism Shot, Final Frame, Event Horizon,
+  Pocket Rocket, Safety Shot - their VGMs stay in res/music, out of the build).
 
 2026-11-25 (Frankie) - 4 more music tracks
 - tools/gen_music.py: lounge (jazz, 100 BPM), funk (disco, 112.5 BPM), dnb (drum and bass, 180 BPM),

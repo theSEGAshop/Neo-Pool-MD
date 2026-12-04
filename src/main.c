@@ -1904,7 +1904,6 @@ static void pad_name(int p, char *o, u16 n)
 
 static void pm_draw(void)
 {
-    static const char *const VOL[3] = { "OFF", "LOW", "HIGH" };
     char l[MW + 1], v[16];
     const music_cfg_t *m = &save.mus;
     glint_text[0] = 0;                                 /* (the music pages draw their own selection) */
@@ -1955,8 +1954,8 @@ static void pm_draw(void)
         for (u8 r = 0; r < 5; r++) {
             const char *label;
             switch (r) {
-            case 0: label = "VOLUME";        snprintf(v, sizeof v, "%s", VOL[m->volume]); break;
-            case 1: label = "SOUND EFFECTS"; snprintf(v, sizeof v, "%s", VOL[m->sfx]); break;
+            case 0: label = "MUSIC";         snprintf(v, sizeof v, "%s", m->volume == MV_OFF ? "OFF" : "ON"); break;
+            case 1: label = "SOUND EFFECTS"; snprintf(v, sizeof v, "%s", m->sfx == MV_OFF ? "OFF" : "ON"); break;
             case 2: label = "PLAY MODE";     snprintf(v, sizeof v, "%s", m->shuffle ? "RANDOM" : "SEQUENTIAL"); break;
             case 3: label = "PLAY TIMER";    snprintf(v, sizeof v, "%d MINUTE%s", m->timer, m->timer == 1 ? "" : "S"); break;
             default: { u8 t, on = pm_songs_on(0xFF, &t); label = "LIBRARY"; snprintf(v, sizeof v, "%d/%d ON", on, t); break; }
@@ -2018,8 +2017,8 @@ static bool pm_input(u16 pressed)
         if (pressed & K_DOWN) { pm_row = (u8)((pm_row + 1) % 5); sfx_ui(UI_MOVE); redraw = TRUE; }
         if (d && pm_row < 4) {
             switch (pm_row) {
-            case 0: m->volume = (u8)((m->volume + 3 + d) % 3); music_apply(); break;
-            case 1: m->sfx = (u8)((m->sfx + 3 + d) % 3); break;
+            case 0: m->volume = m->volume == MV_OFF ? MV_HIGH : MV_OFF; music_apply(); break;
+            case 1: m->sfx = m->sfx == MV_OFF ? MV_HIGH : MV_OFF; break;
             case 2: m->shuffle = !m->shuffle; break;
             default: m->timer = (u8)(1 + (m->timer - 1 + 4 + d) % 4); break;
             }
@@ -2449,7 +2448,7 @@ static void app_init(void)
     title_enter();
     music_title();
     set_msg("");
-    prev_pad = 0;
+    prev_pad = read_pad();                             /* a button still held from skipping the splash isn't a press */
     anim_tick = 0;
     cpu_state = CPU_BEGIN;
     /* the title screen shows the racked table */
