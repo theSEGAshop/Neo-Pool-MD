@@ -1190,7 +1190,11 @@ var NPL = (function () {
       else return this.fail(code || "timeout");
     } else if (this.phase === "restarting" && s.state === Ota.READY) {
       if (code === "updated" && s.build === this.o.build) { this.go("done"); this.stop(); }
-      else if (code === "rolledback") return this.fail("rolledback");
+      else if (code === "rolledback") {
+        var d = s.next & 0xFFFFFF;                     /* how far the new copy got (adapter/pico/main.c TS_*) and a detail */
+        this.trial = { stage: s.next >>> 24, detail: d & 0x800000 ? d - 0x1000000 : d };
+        return this.fail("rolledback");
+      }
     }
     this.onchange();
   };
@@ -1429,10 +1433,24 @@ if (typeof module !== "undefined") module.exports = NPL;
     hash: "The new firmware arrived damaged, so the adapter didn't use it. It's still on its old firmware. Try again.",
     notimage: "The adapter says that isn't firmware for it. It's still on its old firmware.",
     timeout: "The update stalled (nothing got through for 30 seconds). The adapter is still on its old firmware. Try again.",
-    rolledback: "The new firmware started but couldn't get back online, so the adapter went back to its old firmware by itself. Nothing is lost. Check its USB log for why, or update over USB.",
+    rolledback: "The new firmware didn't keep itself, so the adapter went back to its old firmware by itself. Nothing is lost.",
     noreturn: "The adapter restarted with the new firmware but hasn't been heard from since. Give it a minute: if the new one can't get online, it goes back to the old one by itself.",
     cancelled: "Cancelled. The adapter is still on its old firmware."
   };
+  /* what the old copy says the new one got to (adapter/pico/main.c TS_*) */
+  function trialText(t) {
+    var wifiErr = { "-1": "an error", "-2": "it timed out", "-7": "the password was refused", "-8": "the connection failed" };
+    switch (t.stage) {
+    case 1: return "The new firmware never started: the Pico went straight back to the old one.";
+    case 2: return t.detail ? "The new firmware started but couldn't join the Wi-Fi (" + (wifiErr[t.detail] || "error " + t.detail) + ")."
+                            : "The new firmware started but didn't get as far as joining the Wi-Fi.";
+    case 3: return "The new firmware joined the Wi-Fi but couldn't reach the message server" +
+                   (t.detail >= 0x100 ? " (it refused the connection, code " + (t.detail & 0xFF) + ")." : ".");
+    case 4: return "The new firmware reached the message server but stopped before it could keep itself.";
+    case 5: return "The new firmware reached the message server, but the Pico wouldn't let it keep itself (boot ROM error " + t.detail + ").";
+    default: return "It didn't leave a note of how far it got (was the power cut?).";
+    }
+  }
   function otaRender(u) {
     var pct = Math.round(u.progress() * 100);
     $("otaBar").hidden = !(u.phase === "sending" || u.phase === "restarting");
@@ -1446,6 +1464,7 @@ if (typeof module !== "undefined") module.exports = NPL;
     else if (u.phase === "done") otaNote("Updated: your adapter now runs build " + u.o.build + (u.from ? " (was " + u.from + ")" : "") + ".");
     else if (u.why === "same") { otaForce = true; $("bOta").textContent = "Send it anyway";
       otaNote("Your adapter already runs build " + u.o.build + ". Press \"Send it anyway\" to send it again (to try the update itself)."); }
+    else if (u.why === "rolledback" && u.trial) otaNote(OTA_WHY.rolledback + " " + trialText(u.trial), true);
     else otaNote(OTA_WHY[u.why] || "The update didn't work (" + u.why + ").", true);
     if (u.phase === "done" || u.phase === "failed") { updater = null; if (u.why !== "same") { otaForce = false; $("bOta").textContent = "Update over Wi-Fi"; } }
   }

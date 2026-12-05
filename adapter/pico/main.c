@@ -235,6 +235,21 @@ static uint8_t fw_in[OTA_MSG_MAX];      /* a message on adapter/<id>/fw, as it a
 static uint16_t fw_n;
 static bool in_fw;
 
+/* How far a copy on trial got, in two of the watchdog's scratch registers (they survive the restart; the boot ROM
+   uses 2-7). If the old copy comes back, it reports this with the rollback so the page can say why, no USB log
+   needed: [0] = TRIAL_MARK | stage, [1] = a detail (a Wi-Fi or boot ROM error). */
+#define TRIAL_MARK 0x4E504C00u          /* "NPL" */
+enum { TS_SENT = 1, TS_STARTED = 2, TS_WIFI = 3, TS_SERVER = 4, TS_BUY_FAILED = 5 };
+static void trial_mark(uint32_t stage, uint32_t detail)
+{
+#if PICO_RP2350
+    watchdog_hw->scratch[1] = detail;
+    watchdog_hw->scratch[0] = TRIAL_MARK | stage;
+#else
+    (void)stage; (void)detail;
+#endif
+}
+
 /* while on trial the boot ROM's watchdog runs (16.7 s): kept fed until TRIAL_MS, then let go */
 static void trial_feed(void)
 {
@@ -289,6 +304,7 @@ static bool ota_busy(void *c) { (void)c; return room[0] || br.role != BR_ROLE_NO
 static void ota_setup(void)
 {
     uint8_t flags = 0, last = OTA_NONE;
+    uint32_t stage = 0, detail = 0;
     uint32_t size = 0;
     uint16_t type = 0;
 #if PICO_RP2350
@@ -318,6 +334,7 @@ static void ota_setup(void)
         slot_phys = first[1 - bi.partition] * 4096;
         size = OTA_SLOT_SIZE;
         flags |= OTA_F_LAYOUT | (bi.partition == 1 ? OTA_F_SLOT_B : 0);
+        if (trial) trial_mark(TS_STARTED, 0);
         printf("UPDATE: running from slot %c%s; updates over Wi-Fi go into slot %c\n", 'A' + bi.partition,
                trial ? " ON TRIAL (it came over Wi-Fi: approved once on the message server)" : "", 'B' - bi.partition);
         /* the other slot holding a copy still marked "on trial": it was tried and didn't approve itself */
@@ -325,13 +342,21 @@ static void ota_setup(void)
         const int k = trial ? -1 : ota_find_image_type(other, 4096);
         if (k >= 0 && (other[k + 1] & (OTA_TBYB_BIT >> 8))) {
             last = OTA_ROLLED_BACK;
-            printf("UPDATE: the last update didn't approve itself, so the adapter went back to this copy (rolled back)\n");
+            const uint32_t m = watchdog_hw->scratch[0];
+            if ((m & 0xFFFFFF00u) == TRIAL_MARK) { stage = m & 0xFF; detail = watchdog_hw->scratch[1]; }
+            static const char *const how[] = { "?", "it never started (the chip wouldn't run it)", "it started but didn't join the Wi-Fi",
+                                               "it joined the Wi-Fi but didn't reach the message server",
+                                               "it reached the message server", "approving itself failed" };
+            printf("UPDATE: the last update didn't approve itself, so the adapter went back to this copy (rolled back): %s (detail %ld)\n",
+                   stage <= TS_BUY_FAILED ? how[stage] : "?", (long)(int32_t)detail);
             slot_erase(0, 0);                          /* and it's gone: reported once */
         }
+        if (!trial) watchdog_hw->scratch[0] = 0;
     }
 #endif
     static const ota_port_t port = { 0, slot_erase, slot_program, ota_publish, ota_random, ota_busy };
     ota_init(&ota, &port, cfg->key, cfg->id, FW_BUILD, flags, size, type, last);
+    if (last == OTA_ROLLED_BACK) ota.next = stage << 24 | (detail & 0xFFFFFF);   /* how far the new copy got, for the page */
 }
 
 #if PICO_RP2350
@@ -349,11 +374,18 @@ static void trial_approve(void)
 {
 #if PICO_RP2350
     if (!trial) return;
+    trial_mark(TS_SERVER, 0);
     int rc = BOOTROM_ERROR_NOT_PERMITTED;              /* it rewrites this copy's first sector: core 1 held still meanwhile */
     if (flash_safe_execute(do_buy, &rc, 500) != PICO_OK) rc = BOOTROM_ERROR_NOT_PERMITTED;
     trial = false;
-    if (rc == BOOTROM_OK) { ota.code = OTA_UPDATED; printf("TRIAL: on the message server: approved, this copy (build %s) stays\n", FW_BUILD); }
-    else printf("TRIAL: approving failed (boot ROM %d): the old copy comes back at the next restart\n", rc);
+    if (rc == BOOTROM_OK) { watchdog_hw->scratch[0] = 0; ota.code = OTA_UPDATED; printf("TRIAL: on the message server: approved, this copy (build %s) stays\n", FW_BUILD); }
+    else {
+        trial_mark(TS_BUY_FAILED, (uint32_t)rc);
+        printf("TRIAL: approving failed (boot ROM %d): going back to the old copy\n", rc);
+        sleep_ms(50);
+        rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_NORMAL, 100, 0, 0);   /* the old copy reports it */
+        for (;;) tight_loop_contents();
+    }
 #endif
 }
 
@@ -366,6 +398,7 @@ static void ota_restart(void)
     while (to_ms_since_boot(get_absolute_time()) - t0 < 500) { cyw43_arch_poll(); sleep_ms(1); }   /* let the status go out */
     if (mq && mq_st == MQ_UP) mqtt_disconnect(mq);
     sleep_ms(50);
+    trial_mark(TS_SENT, 0);                            /* the new copy moves this on as it goes */
     rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE | REBOOT2_FLAG_REBOOT_TO_ARM, 100, XIP_BASE + slot_phys, 0);
     for (;;) tight_loop_contents();
 #endif
@@ -482,6 +515,7 @@ static void on_connect(mqtt_client_t *client, void *arg, mqtt_connection_status_
     if (status != MQTT_CONNECT_ACCEPTED) {
         if (mq_st == MQ_IDLE) return;                  /* our own mq_drop() closing it */
         dbg_err = (status >= MQTT_CONNECT_REFUSED_PROTOCOL_VERSION && status <= MQTT_CONNECT_REFUSED_NOT_AUTHORIZED_) ? 3 : 4;
+        if (trial) watchdog_hw->scratch[1] = 0x100u | (uint32_t)status;   /* for the rollback report */
         mq_drop(); return;
     }
     dbg_err = 0;
@@ -803,6 +837,7 @@ int main(void)
             printf("WIFI: security %s\n", open ? "none (open network)" : auth_name(auth));
             const int rc = wifi_join(cfg->ssid, open ? NULL : cfg->pass, auth, 20000);
             wifi = rc == 0;
+            if (trial) trial_mark(wifi ? TS_WIFI : TS_STARTED, wifi ? 0 : (uint32_t)rc);
             if (!wifi) {
                 printf("WIFI FAIL: rc=%d link=%d\n", rc, cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA));
                 tries++;
