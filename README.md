@@ -707,6 +707,11 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-05
+- Main menu: TOURNAMENT moved half a letter (4 px) left, so its N/A gap sits over LINK PLAY's space: an
+  even-length word is centred half a letter right of an odd-length one on whole characters, so its screen
+  band is scrolled 4 px left (the title now scrolls BG_A by 8-line band; the game puts plane scrolling back).
+
 2026-12-04 (late) - V0.9.3
 - Main menu: TOURNAMENT, LINK PLAY and OPTIONS at the bottom, each centred ("> NAME <" when chosen), evenly
   spaced (row 23 is lifted 2 px like 25 and 27); STATS moved into OPTIONS (B from the stats goes back

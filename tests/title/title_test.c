@@ -34,6 +34,8 @@ void VDP_resetSprites(void) {}
 static s16 vscrollA;
 void VDP_setVerticalScroll(VDPPlane p, s16 v) { if (p == BG_A) vscrollA = v; }
 void VDP_setScrollingMode(u16 h, u16 v) { (void)h; (void)v; }
+static s16 hscroll_band[28];
+void VDP_setHorizontalScrollTile(VDPPlane p, u16 t, s16 *v, u16 n, TransferMethod tm) { (void)tm; if (p == BG_A) for (u16 i = 0; i < n && t + i < 28; i++) hscroll_band[t + i] = v[i]; }
 void VDP_setBackgroundColor(u8 c) { (void)c; }
 void VDP_setHilightShadow(u8 v) { (void)v; }
 void VDP_setPlaneSize(u16 w, u16 h, u8 s) { (void)w; (void)h; (void)s; }

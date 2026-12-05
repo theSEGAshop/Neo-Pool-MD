@@ -1338,6 +1338,9 @@ static void load_graphics(void)
 {
     VDP_setScreenWidth320();
     VDP_setVerticalScroll(BG_A, 0);                    /* the title scrolls its text down (title.c BODY_DROP) */
+    VDP_setScrollingMode(HSCROLL_PLANE, VSCROLL_PLANE); /* ...and scrolls one band sideways (title.c row23_nudge) */
+    VDP_setHorizontalScroll(BG_A, 0);
+    VDP_setHorizontalScroll(BG_B, 0);
     VDP_setPlaneSize(64, 32, TRUE);
     PAL_setColors(0, palette_black, 64, DMA);
 

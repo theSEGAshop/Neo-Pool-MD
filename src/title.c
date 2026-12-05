@@ -266,6 +266,18 @@ static void ring_update(void)
 
 static void go(tscreen_t s);
 
+/* The main menu's bottom rows are centred on whole characters, so a word with an even number of letters
+ * sits half a letter (4 px) right of one with an odd number. TOURNAMENT is moved back by scrolling its
+ * screen band (lines 184-191: row 23 with its lifted letters; nothing else of BG_A is there) 4 px left, so it
+ * lines up with LINK PLAY and OPTIONS. 0 on every other screen. */
+static s16 row23_hs;
+static void row23_nudge(s16 px)
+{
+    if (px == row23_hs) return;
+    row23_hs = px;
+    VDP_setHorizontalScrollTile(BG_A, 23, &row23_hs, 1, CPU);
+}
+
 void title_enter(void)
 {
     VDP_setScreenWidth320();
@@ -275,7 +287,13 @@ void title_enter(void)
     VDP_clearPlane(BG_A, TRUE);
     VDP_clearPlane(BG_B, TRUE);
     VDP_resetSprites();
-    VDP_setScrollingMode(HSCROLL_PLANE, VSCROLL_PLANE);
+    VDP_setScrollingMode(HSCROLL_TILE, VSCROLL_PLANE);   /* by 8-line band: the menu's TOURNAMENT row (row23_nudge) */
+    {
+        static s16 zero[28];
+        VDP_setHorizontalScrollTile(BG_A, 0, zero, 28, CPU);
+        VDP_setHorizontalScrollTile(BG_B, 0, zero, 28, CPU);
+    }
+    row23_hs = 0;
     VDP_setVerticalScroll(BG_A, -BODY_DROP);          /* the text BODY_DROP pixels lower (main.c's load_graphics puts it back) */
 
     u16 idx = TILE_USER_INDEX;
@@ -532,6 +550,7 @@ static void draw_menu(const save_t *sv)
         r[38] = 0;
         const u8 x0 = (u8)((38 - m) / 2);
         for (u8 i = 0; i < m; i++) r[x0 + i] = t[i];
+        if (k == 0) row23_nudge((m & 1) ? 0 : -4);     /* an even length: half a letter left, in line with the others */
         if (k == 2) {                                   /* bottom left: the console's mode; bottom right: the version */
             const char *tv = SYS_isPAL() ? "PAL" : "NTSC";
             for (u8 i = 0; tv[i]; i++) r[i] = tv[i];
@@ -1669,6 +1688,7 @@ static void hide_ring(void)
 static void go(tscreen_t s)
 {
     screen = s;
+    if (s != TS_MENU) row23_nudge(0);
     clear_rows(8, 27);
     stats_dirty = TRUE;
     const bool tall = s != TS_MENU && s != TS_PLAYERS && s != TS_OPTIONS;

@@ -37,6 +37,7 @@ void VDP_setScrollingMode(u16 hscroll, u16 vscroll);
 void VDP_setVerticalScroll(VDPPlane plane, s16 value);
 void VDP_setHorizontalScroll(VDPPlane plane, s16 value);
 void VDP_setHorizontalScrollLine(VDPPlane plane, u16 line, s16 *values, u16 len, TransferMethod tm);
+void VDP_setHorizontalScrollTile(VDPPlane plane, u16 tile, s16 *values, u16 len, TransferMethod tm);
 bool VDP_loadTileData(const u32 *data, u16 index, u16 num, TransferMethod tm);
 void VDP_setTileMapDataRow(VDPPlane plane, const u16 *data, u16 row, u16 x, u16 w, TransferMethod tm);
 void SYS_die(char *err);
