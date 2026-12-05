@@ -13,6 +13,13 @@
  *   adapter/<id>/ack      our answer once we are in that room (retained): the page shows "Pairing secure"
  *   room/<room>/<id>      what we send the other adapter, each message signed with the room key; we listen to
  *                         room/<room>/+, skip our own and drop any message whose signature doesn't check
+ *   adapter/<id>/fw       a firmware update from the page, and adapter/<id>/fwst our answers (../npl_ota.h)
+ *
+ * Firmware updates over Wi-Fi (Pico 2 W): the flash has two slots (A and B, adapter/pico/ab_layout.json). This
+ * copy runs from one; an update goes into the other and the Pico restarts into it on trial. A copy on trial
+ * approves itself (the boot ROM's "explicit buy") once it is back on the message server; if it isn't within
+ * TRIAL_MS, or it hangs (the boot ROM's watchdog, fed while the trial is going well), the Pico goes back to the
+ * old copy, which then reports the update as rolled back. Firmware put on over USB isn't on trial.
  *
  * Wiring (adapter/README.md): GP2-GP5 = console pins 1-4 (D0-D3), GP6 = console pin 9 (TR: the console's
  * strobe, read), GP7 = console pin 7 (TH: our strobe), GND = pin 8, all through a bidirectional level
@@ -35,6 +42,14 @@
 #include "hardware/sync.h"
 #include "hardware/pwm.h"
 #include "pico/bootrom.h"
+#include "pico/flash.h"
+#include "pico/rand.h"
+#include "hardware/flash.h"
+#include "hardware/watchdog.h"
+#if PICO_RP2350
+#include "boot/picobin.h"                /* the partition table's fields */
+#include "boot/picoboot_constants.h"     /* rom_reboot()'s flags */
+#endif
 #include "lwip/dns.h"
 #include "lwip/ip_addr.h"
 #include "lwip/apps/mqtt.h"
@@ -43,8 +58,20 @@
 #include "../bridge.h"
 #include "../chan.h"
 #include "../npl_sec.h"
+#include "../npl_ota.h"
 #ifndef NPL_FW_BUILD
 #define NPL_FW_BUILD "local"              /* the workflow passes the commit it built */
+#endif
+/* The page reads the build name out of the firmware file it sends over Wi-Fi: this text stays in the image. */
+static const char build_tag[] = "NPL-BUILD:" NPL_FW_BUILD;
+#define FW_BUILD (build_tag + 10)
+
+/* The flash as it is: on the RP2350, XIP_BASE shows the slot this copy runs from (the boot ROM maps it there),
+   so the settings and the other slot are read through the alias that isn't moved. */
+#if PICO_RP2350
+#define FLASH_PHYS XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE
+#else
+#define FLASH_PHYS XIP_BASE
 #endif
 
 #define PIN_D0     2                     /* GP2-GP5: D0-D3 */
@@ -131,6 +158,7 @@ static void link_timing(void)
 
 static void core1_main(void)
 {
+    flash_safe_execute_core_init();                    /* core 0 may pause this core for a moment to write the flash */
     bridge_init(&br, hw_read, hw_set, 0, bridge_out, 0);
     link_timing();
     chan_init(&ch, &br, chan_out, 0);
@@ -160,7 +188,8 @@ static void core1_main(void)
 }
 
 /* ---------------- core 0: Wi-Fi and the message server ---------------- */
-static const npl_config_t *cfg = (const npl_config_t *)(XIP_BASE + CONFIG_OFFSET);
+static npl_config_t cfg_ram;           /* read out of the flash's last sector at power-on */
+static const npl_config_t *cfg = &cfg_ram;
 
 static bool config_ok(void)
 {
@@ -183,7 +212,7 @@ static int dbg_err = 0;
 static ip_addr_t broker_ip;
 static uint64_t retry_at_us;
 static uint64_t mq_started_us;
-static char client_id[24], t_status[64], t_ctl[64], t_ack[64];
+static char client_id[24], t_status[64], t_ctl[64], t_ack[64], t_fw[64], t_fwst[64];
 static char room[17], t_pub[64], t_sub[64];
 static uint8_t room_key[SEC_ROOM_KEY];  /* this pairing's key: signs and checks every room message */
 static uint32_t ctl_ctr;                /* the newest control message taken since power-on (its page clock) */
@@ -196,6 +225,151 @@ static bool room_sub_pending;           /* SUBSCRIBE sent, SUBACK not yet back *
 static char in_topic[96]; static uint8_t in_buf[IN_MAX]; static uint16_t in_n; static bool in_skip;
 
 static void post(const uint8_t *f, uint16_t n) { while (!ring_put(&to_link, f, n)) tight_loop_contents(); }
+
+/* ---------------- firmware updates over Wi-Fi (../npl_ota.h) ---------------- */
+#define TRIAL_MS 120000                 /* a copy on trial must reach the message server within this */
+static ota_t ota;
+static uint32_t slot_phys;              /* the other slot, from the start of flash: an update goes there */
+static bool trial;                      /* this copy is on trial (it came over Wi-Fi and hasn't approved itself) */
+static uint8_t fw_in[OTA_MSG_MAX];      /* a message on adapter/<id>/fw, as it arrives */
+static uint16_t fw_n;
+static bool in_fw;
+
+/* while on trial the boot ROM's watchdog runs (16.7 s): kept fed until TRIAL_MS, then let go */
+static void trial_feed(void)
+{
+#if PICO_RP2350
+    if (trial && to_ms_since_boot(get_absolute_time()) < TRIAL_MS) watchdog_hw->load = WATCHDOG_LOAD_BITS;
+#endif
+}
+
+#if PICO_RP2350
+static uint8_t rom_work[4096] __attribute__((aligned(16)));   /* the boot ROM's work area (partition table, buying) */
+typedef struct { uint32_t off; const uint8_t *p; uint32_t n; } flash_op_t;
+static void do_erase(void *a) { const flash_op_t *f = (const flash_op_t *)a; flash_range_erase(f->off, 4096); }
+static void do_program(void *a) { const flash_op_t *f = (const flash_op_t *)a; flash_range_program(f->off, f->p, f->n); }
+/* only ever the other slot (slot_phys + off, inside the slot): this copy and the settings are never written here */
+static bool slot_erase(void *c, uint32_t off)
+{
+    (void)c;
+    if (!slot_phys || off >= OTA_SLOT_SIZE) return false;
+    flash_op_t f = { slot_phys + off, 0, 0 };
+    if (flash_safe_execute(do_erase, &f, 500) != PICO_OK) return false;
+    const uint32_t *q = (const uint32_t *)(FLASH_PHYS + f.off);
+    for (int i = 0; i < 1024; i++) if (q[i] != 0xFFFFFFFFu) return false;
+    return true;
+}
+static bool slot_program(void *c, uint32_t off, const uint8_t *p, uint32_t n)
+{
+    (void)c;
+    if (!slot_phys || off + n > OTA_SLOT_SIZE) return false;
+    flash_op_t f = { slot_phys + off, p, n };
+    if (flash_safe_execute(do_program, &f, 500) != PICO_OK) return false;
+    if (memcmp((const void *)(FLASH_PHYS + f.off), p, n)) return false;   /* read back */
+    if ((off & 0xFFFF) == 0) printf("UPDATE: %lu KB written\n", (unsigned long)(off / 1024));
+    return true;
+}
+#else
+static bool slot_erase(void *c, uint32_t off) { (void)c; (void)off; return false; }
+static bool slot_program(void *c, uint32_t off, const uint8_t *p, uint32_t n) { (void)c; (void)off; (void)p; (void)n; return false; }
+#endif
+static void ota_publish(void *c, const uint8_t *m, size_t n, bool retain)
+{
+    (void)c;
+    if (mq && mq_st == MQ_UP) mqtt_publish(mq, t_fwst, m, (u16_t)n, 0, retain, NULL, NULL);
+}
+static void ota_random(void *c, uint8_t *out, size_t n)
+{
+    (void)c;
+    for (size_t i = 0; i < n; i += 8) { const uint64_t r = get_rand_64(); for (size_t k = 0; k < 8 && i + k < n; k++) out[i + k] = (uint8_t)(r >> (8 * k)); }
+}
+static bool ota_busy(void *c) { (void)c; return room[0] || br.role != BR_ROLE_NONE; }   /* paired, or a console on LINK PLAY */
+
+/* Where this copy runs from and what it can do. Pico 2 W only: an original Pico W keeps USB updates. */
+static void ota_setup(void)
+{
+    uint8_t flags = 0, last = OTA_NONE;
+    uint32_t size = 0;
+    uint16_t type = 0;
+#if PICO_RP2350
+    flags = OTA_F_PICO2W;
+    const int t = ota_find_image_type((const uint8_t *)XIP_BASE, 4096);     /* this copy's own type: a new one must match */
+    if (t >= 0) type = (uint16_t)((((const uint8_t *)XIP_BASE)[t] | ((const uint8_t *)XIP_BASE)[t + 1] << 8) & ~OTA_TBYB_BIT);
+    boot_info_t bi;
+    memset(&bi, 0, sizeof bi);
+    if (!rom_get_boot_info(&bi)) printf("UPDATE: the boot ROM gave no boot information\n");
+    trial = (bi.tbyb_and_update_info & BOOT_TBYB_AND_UPDATE_FLAG_BUY_PENDING) != 0;
+    uint32_t loc[2] = { 0, 0 };
+    bool ok = (bi.partition == 0 || bi.partition == 1) && rom_load_partition_table(rom_work, sizeof rom_work, false) == BOOTROM_OK;
+    for (int p = 0; ok && p < 2; p++) {
+        uint32_t buf[3];
+        const uint32_t want = PT_INFO_PARTITION_LOCATION_AND_FLAGS | PT_INFO_SINGLE_PARTITION;
+        ok = rom_get_partition_table_info(buf, 3, want | ((uint32_t)p << 24)) == 3 && buf[0] == want;
+        loc[p] = buf[1];
+    }
+    uint32_t first[2], count[2];
+    for (int p = 0; p < 2; p++) {
+        first[p] = (loc[p] & PICOBIN_PARTITION_LOCATION_FIRST_SECTOR_BITS) >> PICOBIN_PARTITION_LOCATION_FIRST_SECTOR_LSB;
+        count[p] = ((loc[p] & PICOBIN_PARTITION_LOCATION_LAST_SECTOR_BITS) >> PICOBIN_PARTITION_LOCATION_LAST_SECTOR_LSB) + 1 - first[p];
+    }
+    ok = ok && first[0] * 4096 == OTA_SLOT_A && count[0] * 4096 == OTA_SLOT_SIZE && first[1] == first[0] + count[0] && count[1] == count[0];
+    if (!ok) printf("UPDATE: no A/B slots on this adapter yet: put the adapter file from the page on it once over USB (then updates can come over Wi-Fi)\n");
+    else {
+        slot_phys = first[1 - bi.partition] * 4096;
+        size = OTA_SLOT_SIZE;
+        flags |= OTA_F_LAYOUT | (bi.partition == 1 ? OTA_F_SLOT_B : 0);
+        printf("UPDATE: running from slot %c%s; updates over Wi-Fi go into slot %c\n", 'A' + bi.partition,
+               trial ? " ON TRIAL (it came over Wi-Fi: approved once on the message server)" : "", 'B' - bi.partition);
+        /* the other slot holding a copy still marked "on trial": it was tried and didn't approve itself */
+        const uint8_t *other = (const uint8_t *)(FLASH_PHYS + slot_phys);
+        const int k = trial ? -1 : ota_find_image_type(other, 4096);
+        if (k >= 0 && (other[k + 1] & (OTA_TBYB_BIT >> 8))) {
+            last = OTA_ROLLED_BACK;
+            printf("UPDATE: the last update didn't approve itself, so the adapter went back to this copy (rolled back)\n");
+            slot_erase(0, 0);                          /* and it's gone: reported once */
+        }
+    }
+#endif
+    static const ota_port_t port = { 0, slot_erase, slot_program, ota_publish, ota_random, ota_busy };
+    ota_init(&ota, &port, cfg->key, cfg->id, FW_BUILD, flags, size, type, last);
+}
+
+#if PICO_RP2350
+static void do_buy(void *a)
+{
+    *(int *)a = rom_explicit_buy(rom_work, sizeof rom_work);
+    /* the boot ROM leaves the flash in its slow, generic read mode after writing: any SDK flash command puts the
+       fast mode back (here: read the status register, which changes nothing) */
+    uint8_t tx[2] = { 0x05, 0 }, rx[2];
+    flash_do_cmd(tx, rx, 2);
+}
+#endif
+/* a copy on trial that has reached the message server approves itself: from now on it's the one that starts */
+static void trial_approve(void)
+{
+#if PICO_RP2350
+    if (!trial) return;
+    int rc = BOOTROM_ERROR_NOT_PERMITTED;              /* it rewrites this copy's first sector: core 1 held still meanwhile */
+    if (flash_safe_execute(do_buy, &rc, 500) != PICO_OK) rc = BOOTROM_ERROR_NOT_PERMITTED;
+    trial = false;
+    if (rc == BOOTROM_OK) { ota.code = OTA_UPDATED; printf("TRIAL: on the message server: approved, this copy (build %s) stays\n", FW_BUILD); }
+    else printf("TRIAL: approving failed (boot ROM %d): the old copy comes back at the next restart\n", rc);
+#endif
+}
+
+/* the update has arrived and checks out: restart into it, on trial */
+static void ota_restart(void)
+{
+#if PICO_RP2350
+    printf("UPDATE: build %s is in the other slot: restarting into it on trial\n", ota.nbuild);
+    const uint32_t t0 = to_ms_since_boot(get_absolute_time());
+    while (to_ms_since_boot(get_absolute_time()) - t0 < 500) { cyw43_arch_poll(); sleep_ms(1); }   /* let the status go out */
+    if (mq && mq_st == MQ_UP) mqtt_disconnect(mq);
+    sleep_ms(50);
+    rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE | REBOOT2_FLAG_REBOOT_TO_ARM, 100, XIP_BASE + slot_phys, 0);
+    for (;;) tight_loop_contents();
+#endif
+}
 
 static void room_left(void)
 {
@@ -253,13 +427,22 @@ static void on_pub_start(void *arg, const char *topic, u32_t tot_len)
 {
     (void)arg;
     strncpy(in_topic, topic, sizeof in_topic - 1); in_topic[sizeof in_topic - 1] = 0;
-    in_n = 0;
-    in_skip = tot_len > sizeof in_buf - 1 - CH_ID;     /* not one of ours */
+    in_n = 0; fw_n = 0;
+    in_fw = !strcmp(in_topic, t_fw);
+    in_skip = tot_len > (in_fw ? sizeof fw_in : sizeof in_buf - 1 - CH_ID);   /* not one of ours */
 }
 
 static void on_pub_data(void *arg, const u8_t *data, u16_t len, u8_t flags)
 {
     (void)arg;
+    if (in_fw) {                                       /* a firmware update message */
+        if (!in_skip) {
+            if (fw_n + len > sizeof fw_in) in_skip = true;
+            else { memcpy(&fw_in[fw_n], data, len); fw_n = (uint16_t)(fw_n + len); }
+        }
+        if ((flags & MQTT_DATA_FLAG_LAST) && !in_skip) ota_in(&ota, fw_in, fw_n, to_ms_since_boot(get_absolute_time()));
+        return;
+    }
     if (!in_skip) {
         if (in_n + len > sizeof in_buf - 1 - CH_ID) in_skip = true;
         else { memcpy(&in_buf[1 + CH_ID + in_n], data, len); in_n = (uint16_t)(in_n + len); }
@@ -305,7 +488,10 @@ static void on_connect(mqtt_client_t *client, void *arg, mqtt_connection_status_
     mq_st = MQ_UP;
     mqtt_set_inpub_callback(client, on_pub_start, on_pub_data, NULL);
     mqtt_subscribe(client, t_ctl, 0, NULL, NULL);      /* the room the page gives us (retained, sealed) */
+    mqtt_subscribe(client, t_fw, 0, NULL, NULL);       /* firmware updates from the page */
     mqtt_publish(client, t_status, "1", 1, 0, 1, NULL, NULL);
+    trial_approve();                                   /* a copy on trial has made it: it stays */
+    ota_status(&ota, true);                            /* the build we run (and how the last update went) */
     room_sub_pending = false;
     if (room[0] && mqtt_subscribe(client, t_sub, 0, on_room_sub, NULL) == ERR_OK) room_sub_pending = true;   /* back in after a drop */
     else if (ctl_seen && !room[0]) send_ack();
@@ -419,6 +605,7 @@ static void led_frame(bool wifi)
     bool on; int soft = -1;                            /* soft >= 0: the external LED fades at this level instead */
     if (!wifi) on = false;
     else if (mq_st != MQ_UP) on = dbg_err ? (((ms % 2000) / 250 < (uint32_t)dbg_err) && (((ms % 2000) % 250) < 120)) : ((ms / 500) & 1);
+    else if (ota.state == OTA_RECEIVING) { on = (ms / 100) & 1; soft = (int)breath(ms, 500); }      /* taking a firmware update */
     else if (!room[0]) { on = (ms % 2000) < 80; soft = (int)breath(ms, 4000); }                  /* ready: pair in the page */
     else switch (led_state) {
         case 3:  on = true; soft = 150 + (int)breath(ms, 3000) * 85 / 100; break;                 /* linked: a steady breath */
@@ -541,14 +728,35 @@ static void usb_command(void)
     }
 }
 
+/* Joins the Wi-Fi like cyw43_arch_wifi_connect_timeout_ms(), but keeps the rest going while it waits (a copy on
+   trial must keep feeding the watchdog through a 20-second join; typed BOOTSEL still works). */
+static int wifi_join(const char *ssid, const char *pass, uint32_t auth, uint32_t ms)
+{
+    int err = cyw43_arch_wifi_connect_async(ssid, pass, auth);
+    const uint32_t t0 = to_ms_since_boot(get_absolute_time());
+    while (!err) {
+        const int st = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+        if (st == CYW43_LINK_UP) return 0;
+        if (st == CYW43_LINK_BADAUTH) return PICO_ERROR_BADAUTH;
+        if (st == CYW43_LINK_FAIL) return PICO_ERROR_CONNECT_FAILED;
+        if (st == CYW43_LINK_NONET) err = cyw43_arch_wifi_connect_async(ssid, pass, auth);   /* no network yet: again */
+        if (to_ms_since_boot(get_absolute_time()) - t0 > ms) return PICO_ERROR_TIMEOUT;
+        cyw43_arch_poll();
+        trial_feed();
+        usb_command();
+        sleep_ms(1);
+    }
+    return err;
+}
+
 int main(void)
 {
     stdio_init_all();
     sleep_ms(1500);   /* gives Windows 1.5s to enumerate USB Serial (COMx) before Wi-Fi starts */
 #if PICO_RP2350
-    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico 2 W). To update: type BOOTSEL and Enter here.\n", NPL_FW_BUILD);
+    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico 2 W). To update: the page's \"Update over Wi-Fi\", or type BOOTSEL and Enter here.\n", FW_BUILD);
 #else
-    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico W). To update: type BOOTSEL and Enter here.\n", NPL_FW_BUILD);
+    printf("FIRMWARE: Neo-Pool link adapter, build %s (Pico W). To update: type BOOTSEL and Enter here.\n", FW_BUILD);
 #endif
     /* the console lines first: inputs, output value 0, no pulls (the level shifter pulls them up) */
     const uint32_t all = (0x0Fu << PIN_D0) | (1u << PIN_PEER) | (1u << PIN_OURS);
@@ -564,6 +772,7 @@ int main(void)
            (unsigned long)reads_per_ms, (unsigned)br.L.settle_reads, (unsigned)br.L.edge_reads);
 
     /* the Wi-Fi country comes from the settings ("" / unknown: worldwide); read it before init, which needs it */
+    memcpy(&cfg_ram, (const void *)(FLASH_PHYS + CONFIG_OFFSET), sizeof cfg_ram);
     const bool have_cfg = config_ok();
     const uint32_t country = npl_country_value(have_cfg ? cfg->country : "");
     printf("Wi-Fi country %c%c\n", (char)(country & 0xFF), (char)(country >> 8));
@@ -576,6 +785,9 @@ int main(void)
     snprintf(t_status, sizeof t_status, PREFIX "adapter/%s/status", cfg->id);
     snprintf(t_ctl, sizeof t_ctl, PREFIX "adapter/%s/room", cfg->id);
     snprintf(t_ack, sizeof t_ack, PREFIX "adapter/%s/ack", cfg->id);
+    snprintf(t_fw, sizeof t_fw, PREFIX "adapter/%s/fw", cfg->id);
+    snprintf(t_fwst, sizeof t_fwst, PREFIX "adapter/%s/fwst", cfg->id);
+    ota_setup();
     cyw43_arch_enable_sta_mode();
     bool wifi = false;
     uint32_t tries = 0;                                /* failed joins in a row (Automatic security alternates) */
@@ -589,7 +801,7 @@ int main(void)
             const bool open = cfg->pass[0] == 0;           /* pass is an array: test its first char, not the pointer */
             const uint32_t auth = open ? CYW43_AUTH_OPEN : wifi_auth(cfg->wsec, tries);
             printf("WIFI: security %s\n", open ? "none (open network)" : auth_name(auth));
-            const int rc = cyw43_arch_wifi_connect_timeout_ms(cfg->ssid, open ? NULL : cfg->pass, auth, 20000);
+            const int rc = wifi_join(cfg->ssid, open ? NULL : cfg->pass, auth, 20000);
             wifi = rc == 0;
             if (!wifi) {
                 printf("WIFI FAIL: rc=%d link=%d\n", rc, cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA));
@@ -628,6 +840,18 @@ int main(void)
         led_frame(wifi);
         usb_command();
         if (mq_st == MQ_UP && room_live) link_log();
+        const uint32_t ms = to_ms_since_boot(get_absolute_time());
+        ota_tick(&ota, ms);
+        if (ota_restart_due(&ota)) ota_restart();
+        trial_feed();
+#if PICO_RP2350
+        if (trial && ms >= TRIAL_MS) {                 /* never reached the message server: the old copy comes back */
+            printf("TRIAL: not on the message server after %d s: going back to the old copy\n", TRIAL_MS / 1000);
+            sleep_ms(50);
+            rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_NORMAL, 100, 0, 0);
+            for (;;) tight_loop_contents();
+        }
+#endif
         sleep_ms(1);
     }
 }

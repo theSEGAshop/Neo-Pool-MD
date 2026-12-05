@@ -1,7 +1,9 @@
 # Builds the link adapter's firmware (Raspberry Pi Pico 2 W) and the browser emulator (Genesis Plus GX with
 # the link adapter built in, as WebAssembly) on every change to them, runs the adapter's tests, and puts the
 # browser page (adapter/web/neopool_link.html) on GitHub Pages with everything it loads next to it:
-#   npl_adapter.uf2           the firmware for the Pico 2 W, for "Make my adapter file"
+#   npl_adapter.uf2           the firmware for the Pico 2 W, for "Make my adapter file" and "Update over Wi-Fi": the
+#                             build with the two-slot layout (adapter/pico/make_ab_uf2.py: partition table, firmware
+#                             in slot A, all "absolute" blocks)
 #   npl_adapter_picow.uf2     the same for the original Pico W
 #   npl_emu.js, npl_emu.wasm  the emulator, for "This browser"
 #   neopool.bin               the game, if adapter/web/neopool.bin is in the repository (out/ isn't); without
@@ -13,8 +15,9 @@ name: Link adapter
 on:
   push:
     branches: ['**']        # with only `tags:` listed, branch pushes never trigger the workflow
-    paths: ['adapter/**', 'src/link.c', 'src/link.h', 'src/net.c', 'src/net.h', 'tests/web_test.mjs',
-            'tests/emu_wasm_test.mjs', 'tests/adapter_test.c', 'tests/sec_check.c', 'tests/config_check.c', '.github/workflows/adapter.yml']
+    paths: ['adapter/**', 'src/link.c', 'src/link.h', 'src/net.c', 'src/net.h', 'tests/web_test.mjs', 'tests/web_ota_test.mjs',
+            'tests/fake_broker.mjs', 'tests/ota_check.c', 'tests/emu_wasm_test.mjs', 'tests/adapter_test.c', 'tests/sec_check.c',
+            'tests/config_check.c', '.github/workflows/adapter.yml']
     tags: ['adapter-v*']
   workflow_dispatch:
 
@@ -62,7 +65,7 @@ jobs:
           cmake --build build
           cmake -S adapter/pico -B build-picow -G Ninja -DPICO_BOARD=pico_w -DCMAKE_BUILD_TYPE=Release -DNPL_FW_BUILD="${GITHUB_SHA::7}"
           cmake --build build-picow
-          cp build/npl_adapter.uf2 npl_adapter.uf2
+          cp build/npl_adapter_ab.uf2 npl_adapter.uf2          # the Pico 2 W's: with the two-slot layout
           cp build-picow/npl_adapter.uf2 npl_adapter_picow.uf2
           ls -l npl_adapter.uf2 npl_adapter_picow.uf2
 
@@ -72,7 +75,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import struct
-          for name, fam, top in (('npl_adapter.uf2', 0xE48BFF59, 0x10400000), ('npl_adapter_picow.uf2', 0xE48BFF56, 0x10200000)):
+          for name, fam, top in (('npl_adapter.uf2', 0xE48BFF57, 0x10400000), ('npl_adapter_picow.uf2', 0xE48BFF56, 0x10200000)):
               d = open(name, 'rb').read()
               blocks = [struct.unpack('<IIIIIIII', d[i*512:i*512+32]) for i in range(len(d) // 512)]
               assert any(b[7] == fam for b in blocks), name + ': not built for the right chip'
@@ -81,6 +84,15 @@ jobs:
               assert b'NPLA\x02' not in d and b'NPLA\x03' not in d, name + ': a settings block is in the firmware'
               assert max(b[3] + b[4] for b in blocks if b[7] == fam) <= top - 4096, name + ': the firmware runs into the settings sector'
               print('no settings in', name, len(blocks), 'blocks')
+          # the Pico 2 W's file: the partition table at the start, the firmware in slot A (8 KB, 1.5 MB), one transfer
+          d = open('npl_adapter.uf2', 'rb').read()
+          blocks = [struct.unpack('<IIIIIIII', d[i*512:i*512+32]) for i in range(len(d) // 512)]
+          assert all(b[7] == 0xE48BFF57 and b[6] == len(blocks) for b in blocks), 'npl_adapter.uf2: not all absolute blocks of one transfer'
+          assert blocks[0][3] == 0x10000000 and d[32:36] == bytes.fromhex('d3deffff'), 'npl_adapter.uf2: no partition table first'
+          img = [b for b in blocks if b[3] >= 0x10002000]
+          assert img[0][3] == 0x10002000 and max(b[3] + b[4] for b in img) <= 0x10002000 + 1536 * 1024, 'npl_adapter.uf2: the firmware is not in slot A'
+          assert b'NPL-BUILD:' in d, 'npl_adapter.uf2: no build name for the page'
+          print('npl_adapter.uf2: partition table and slot A,', len(img), 'firmware blocks')
           PY
 
       - name: Test the link's message security (C known answers, sealing, signing)
@@ -91,6 +103,12 @@ jobs:
 
       - name: Test the browser page (secure pairing, browser adapter, settings block against config.h, security against C, UF2)
         run: node tests/web_test.mjs
+
+      - name: Test firmware updates over Wi-Fi (the adapter's C on its own, then the page against it)
+        run: |
+          cc -O2 -Wall -Iadapter -o tests/ota_check tests/ota_check.c adapter/npl_ota.c adapter/npl_sec.c
+          tests/ota_check selftest
+          node tests/web_ota_test.mjs
 
       - name: Test consoles through two adapters (simulated)
         working-directory: tests

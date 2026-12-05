@@ -28,6 +28,7 @@ tests/stats_test
 adapter/emu/gpgx/
 adapter/emu/out/
 tests/emu_test
+tests/ota_check
 tests/config_check
 tests/sec_check
 tests/gift_console

@@ -23,12 +23,16 @@ add_executable(npl_adapter
     ../bridge.c
     ../chan.c
     ../npl_sec.c
+    ../npl_ota.c
     ../../src/link.c
 )
 target_include_directories(npl_adapter PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/..)
 target_link_libraries(npl_adapter
     pico_stdlib
     pico_bootrom
+    pico_flash
+    pico_rand
+    hardware_flash
     pico_multicore
     hardware_pwm
     pico_cyw43_arch_lwip_poll
@@ -40,6 +44,24 @@ pico_enable_stdio_usb(npl_adapter 1)
 pico_enable_stdio_uart(npl_adapter 0)
 
 pico_add_extra_outputs(npl_adapter)
+
+# Pico 2 W: firmware updates over Wi-Fi need two slots in the flash (ab_layout.json, ../npl_ota.h). The file for
+# USB / the page, npl_adapter_ab.uf2, carries the partition table and puts the firmware in slot A; the page sends
+# the same image over Wi-Fi into the other slot. (npl_adapter.uf2, the build as it is, stays for picotool and
+# tests; the workflow publishes npl_adapter_ab.uf2 under the name npl_adapter.uf2.)
+if (PICO_BOARD STREQUAL "pico2_w")
+    find_package(Python3 COMPONENTS Interpreter)
+    if (Python3_FOUND)
+        add_custom_command(TARGET npl_adapter POST_BUILD
+            COMMAND picotool partition create ${CMAKE_CURRENT_LIST_DIR}/ab_layout.json ${CMAKE_CURRENT_BINARY_DIR}/ab_layout.uf2
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/make_ab_uf2.py ${CMAKE_CURRENT_BINARY_DIR}/npl_adapter.uf2
+                    ${CMAKE_CURRENT_BINARY_DIR}/ab_layout.uf2 ${CMAKE_CURRENT_LIST_DIR}/../npl_ota.h ${CMAKE_CURRENT_LIST_DIR}/ab_layout.json
+                    ${CMAKE_CURRENT_BINARY_DIR}/npl_adapter_ab.uf2
+            VERBATIM)
+    else()
+        message(WARNING "No Python: npl_adapter_ab.uf2 (the file with the two-slot layout) won't be made")
+    endif()
+endif()
 
 set(NPL_FW_BUILD "local" CACHE STRING "Build name printed at power-on (the workflow passes the commit)")
 target_compile_definitions(npl_adapter PRIVATE NPL_FW_BUILD="${NPL_FW_BUILD}")
