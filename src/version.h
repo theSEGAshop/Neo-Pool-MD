@@ -2,5 +2,5 @@
  * MAJOR.MINOR.FIX (1.0.0 = the finished game). */
 #ifndef NP_VERSION_H
 #define NP_VERSION_H
-#define NP_VERSION "V0.9.3"
+#define NP_VERSION "V1.1.0"
 #endif

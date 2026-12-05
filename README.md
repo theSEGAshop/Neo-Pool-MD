@@ -707,6 +707,18 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-05 - V1.1.0
+- Trance rewritten from scratch: seven new songs, each with its own key, tempo, instruments and riffs (the
+  old ones were one song in different keys). BREAK OF DAWN, RUN THE RACK, PEARLY GATES, SNAKE CHARMER and
+  DEEP SPACE DUB take the five old trance songs' library slots (the saved ON/OFF bits are by position);
+  HIGH SCORE and LAST ORDERS go on the end. LAST ORDERS' chorus opens with the first four bars of the title
+  theme (Green Baize Dreams). Cue Ball Sunrise, Eight Ball Aurora, Spin Cycle, Long Pot Lullaby and Baize
+  Runner are out of the build (their VGMs stay in res/music/chip). Every song is 4:00, ends each minute on a
+  held chord (clean play-timer cuts) and goes up a key for the last minute. Made by tools/trance/gen_trance.py
+  (one script a song; High Score adds a new FM instrument, 'crystal'; Snake Charmer and Deep Space Dub write
+  their own pan and wah register changes). About 84 KB of songs in place of about 78 KB.
+- Version V1.1.0 (src/version.h).
+
 2026-12-05
 - Main menu: TOURNAMENT moved half a letter (4 px) left, so its N/A gap sits over LINK PLAY's space: an
   even-length word is centred half a letter right of an odd-length one on whole characters, so its screen
