@@ -360,9 +360,14 @@ static void ota_setup(void)
 }
 
 #if PICO_RP2350
+/* Runs inside our own flash_safe_execute(), so the boot ROM's function is called directly: the SDK's
+   rom_explicit_buy() wraps it in another flash_safe_execute(), which waits forever for the other core, already
+   held by the first one (the trial copy hung there and the watchdog rolled it back). */
 static void do_buy(void *a)
 {
-    *(int *)a = rom_explicit_buy(rom_work, sizeof rom_work);
+    watchdog_hw->scratch[1] = 1;                       /* (for a rollback report: got as far as the buy) */
+    const rom_helper_explicit_buy_params_t p = { rom_work, sizeof rom_work, (int *)a };
+    rom_helper_explicit_buy((void *)&p);
     /* the boot ROM leaves the flash in its slow, generic read mode after writing: any SDK flash command puts the
        fast mode back (here: read the status register, which changes nothing) */
     uint8_t tx[2] = { 0x05, 0 }, rx[2];
