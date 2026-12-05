@@ -174,8 +174,19 @@ static bool decide(console_t *c, net_act_t *a)
     return true;
 }
 
+static int seat_checks_done;
 static void start_game(console_t *c)
 {
+    if (seat_checks_done < 4) {                            /* the other console's seats: CPU flag, level and cue */
+        bool ok = true;
+        for (int p = 0; p < c->N.n; p++) {
+            if (net_seat_local(&c->N, p)) continue;
+            const net_seat_t *s = &c->N.seat[p];
+            if (s->cpu > 1 || s->level > 3 || (s->cue != 10 + s->level + (s->cpu ? 4 : 0) && s->cue != 0)) ok = false;
+        }
+        CHECK(ok, "seats: the other console's CPU flag, level and cue arrive packed in 10 bytes a seat");
+        seat_checks_done++;
+    }
     game_config_t cfg;
     net_game_config(&c->N, &cfg);
     game_init(&c->s.g, &cfg);
@@ -266,6 +277,7 @@ static void seat_pick(net_seat_t *p, const save_t *sv, int slot, bool cpu, uint8
     memset(p, 0, sizeof *p);
     for (int i = 0; i < NET_NAME; i++) p->name[i] = ' ';
     p->save = 0xFF; p->cpu = cpu; p->level = level;
+    p->cue = (uint8_t)(10 + level + (cpu ? 4 : 0));        /* a made-up reward cue id: it must reach the other side */
     if (slot >= 0) { memcpy(p->name, sv->prof[slot].name, NET_NAME); p->save = (uint8_t)slot; p->cpu = sv->prof[slot].kind == PK_CPU; p->level = sv->prof[slot].cpu_level; }
 }
 

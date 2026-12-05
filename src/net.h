@@ -34,6 +34,8 @@
 typedef struct {
     char    name[NET_NAME];          /* a save's name, or blank: P1.. / CPU.. (main.c set_names) */
     uint8_t cpu, level;              /* a computer player, and its level 0-3 (CPU_LEVELS) */
+    uint8_t cue;                     /* the reward cue its save uses (items.h id, 0 the game's own): the other
+                                        console shows it if its cartridge has that item too */
     uint8_t save;                    /* this console's save in the seat, 0xFF none (never sent) */
 } net_seat_t;
 

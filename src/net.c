@@ -121,7 +121,8 @@ static void send_seats(net_t *t)
     for (uint8_t k = 0; k < cnt && k < GM_MAX_PLAYERS; k++) {
         const net_seat_t *s = &t->seat[first + k];
         copy(&m[n], s->name, NET_NAME); n += NET_NAME;
-        m[n++] = s->cpu; m[n++] = s->level;
+        m[n++] = (uint8_t)((s->cpu ? 1 : 0) | (s->level << 1));   /* 10 bytes a seat: 4 seats fit a packet */
+        m[n++] = s->cue;
     }
     enqueue(t, m, n);
 }
@@ -316,7 +317,8 @@ static void got(net_t *t, const uint8_t *m, int n)
                 if (net_seat_local(t, first + k)) continue;
                 net_seat_t *s = &t->seat[first + k];
                 copy(s->name, &m[5 + k * 10], NET_NAME);
-                s->cpu = m[5 + k * 10 + 8]; s->level = m[5 + k * 10 + 9]; s->save = 0xFF;
+                s->cpu = m[5 + k * 10 + 8] & 1; s->level = (uint8_t)((m[5 + k * 10 + 8] >> 1) & 3);
+                s->cue = m[5 + k * 10 + 9]; s->save = 0xFF;
             }
         }
         break;
