@@ -48,11 +48,11 @@ static const track_t LIB[] = {
     { mus_house_9,  "MIRRORBALL MASSE",  G_HOUSE },
     { mus_house_10, "LOTUS POCKET",      G_HOUSE },
     { mus_house_11, "HYPERSPACE HUSTLE", G_HOUSE },
-    { mus_trance_2,  "CUE BALL SUNRISE",   G_TRANCE },
-    { mus_trance_3,  "EIGHT BALL AURORA",  G_TRANCE },
-    { mus_trance_4,  "SPIN CYCLE",         G_TRANCE },
-    { mus_trance_6,  "LONG POT LULLABY",   G_TRANCE },
-    { mus_trance_7,  "BAIZE RUNNER",       G_TRANCE },
+    { mus_trance_14, "BREAK OF DAWN",      G_TRANCE },   /* v1.1.0: the trance genre rewritten from scratch, */
+    { mus_trance_15, "RUN THE RACK",       G_TRANCE },   /* in the five old trance songs' slots (tools/trance) */
+    { mus_trance_16, "PEARLY GATES",       G_TRANCE },
+    { mus_trance_17, "SNAKE CHARMER",      G_TRANCE },
+    { mus_trance_18, "DEEP SPACE DUB",     G_TRANCE },
     { mus_pop_3,       "CHERRY SEVEN",       G_POP },
     { mus_pop_4,       "ARCADE KISS",        G_POP },
     { mus_pop_5,       "LASER RACK",         G_POP },
@@ -112,6 +112,8 @@ static const track_t LIB[] = {
     { mus_ambient_11,  "SOFT CUSHION",       G_AMBIENT },
     { mus_ambient_12,  "MOONLIT BAIZE",      G_AMBIENT },
     { mus_ambient_13,  "QUIET POCKET",       G_AMBIENT },
+    { mus_trance_19,   "HIGH SCORE",         G_TRANCE },
+    { mus_trance_20,   "LAST ORDERS",        G_TRANCE },
 };
 #define LIB_N ((u8)(sizeof LIB / sizeof LIB[0]))
 _Static_assert(sizeof LIB / sizeof LIB[0] <= MUS_LIB_MAX, "library bigger than the save's on/off bits");
