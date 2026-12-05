@@ -1111,7 +1111,9 @@ var NPL = (function () {
   function Updater(o) {
     this.o = o; this.phase = "connecting"; this.why = ""; this.st = null; this.online = null; this.badTag = false;
     this.sent = 0; this.acked = 0; this.begins = 0; this.from = "";
-    this.window = o.windowSize || 8;                  /* pieces in flight: 8 KB, inside the adapter's TCP window (lwipopts.h TCP_WND) */
+    this.window = o.windowSize || 4;                  /* pieces in flight (4 KB) */
+    this.pace = o.pace === undefined ? 150 : o.pace;   /* ms between bursts of a window's worth: at most ~25 KB/s */
+    this.burst = 0;
     this.sha = sha256(o.image);
     this.onchange = o.onchange || function () {};
   }
@@ -1164,12 +1166,17 @@ var NPL = (function () {
     if (topic === this.t("status")) {
       var text = dec.decode(p);
       this.online = text === "1" ? true : text === "0" ? false : this.online;
+      if (this.phase === "sending" && this.sent >= this.o.image.length && this.online === false) { this.acked = this.o.image.length; this.go("restarting"); }
       this.ask(); this.onchange(); return;
     }
     if (topic !== this.t("fwst")) return;
     var s = Ota.open(this.o.akey, this.o.aid, p);
     if (!s) { if (p.length) this.badTag = true; this.onchange(); return; }
-    if (retained && this.phase !== "asking") return;
+    /* a kept status is ours in two cases: "restarting" with this update's nonce (the live one was missed, e.g. the
+       page's connection dropped for a moment), and "updated" to this build once it's restarting */
+    if (retained && this.phase !== "asking" &&
+        !(s.state === Ota.RESTARTING && this.beginNonce && same(s.nonce, this.beginNonce) && s.build === this.o.build) &&
+        !(this.phase === "restarting" && s.state === Ota.READY && Ota.CODES[s.code] === "updated" && s.build === this.o.build)) return;
     this.st = s; this.heard = this.clock();
     var code = Ota.CODES[s.code] || "";
     if (this.phase === "asking") { if (!this.from) this.from = s.build; this.ask(); }
@@ -1187,6 +1194,8 @@ var NPL = (function () {
         }
         this.pump();
       } else if (s.state === Ota.RESTARTING) { this.acked = this.o.image.length; this.go("restarting"); }
+      else if (s.state === Ota.READY && code === "updated" && s.build === this.o.build) { this.acked = this.o.image.length; this.go("done"); this.stop(); }
+      else if (s.state === Ota.READY && code === "rolledback" && this.sent >= this.o.image.length) { this.go("restarting"); return this.got(topic, p, false); }
       else return this.fail(code || "timeout");
     } else if (this.phase === "restarting" && s.state === Ota.READY) {
       if (code === "updated" && s.build === this.o.build) { this.go("done"); this.stop(); }
@@ -1201,10 +1210,14 @@ var NPL = (function () {
   Updater.prototype.pump = function () {
     var n = this.o.image.length, C = Ota.CHUNK;
     if (this.sent < this.acked) this.sent = this.acked;
+    /* gently: the public message servers may drop or cut off a client that publishes too fast */
+    var now = this.clock();
+    if (this.paceAt && now < this.paceAt) return;
     while (this.sent < n && this.sent - this.acked < this.window * C) {
       var k = Math.min(C, n - this.sent);
       this.send(Ota.chunk(this.o.akey, this.o.aid, this.st.nonce, this.sent, this.o.image.subarray(this.sent, this.sent + k)));
       this.sent += k;
+      if (++this.burst >= this.window) { this.burst = 0; this.paceAt = now + this.pace; return; }
     }
   };
   Updater.prototype.tick = function (now) {
@@ -1220,8 +1233,13 @@ var NPL = (function () {
       else return this.fail(this.badTag ? "badkey" : "offline");
     }
     if (this.phase === "sending") {
-      if (now - this.progressAt > 2000) { this.sent = this.acked; this.progressAt = now; this.pump(); }   /* resend what wasn't acknowledged */
-      if (now - this.heard > 30000) return this.fail("timeout");
+      if (this.paceAt && now >= this.paceAt) { this.paceAt = 0; this.pump(); }
+      if (now - this.progressAt > 2000) { this.sent = this.acked; this.progressAt = now; this.paceAt = 0; this.pump(); }   /* resend what wasn't acknowledged */
+      if (now - this.heard > 30000) {
+        /* only the last piece unanswered: the adapter most likely took it and restarted (its answer got lost) */
+        if (this.o.image.length - this.acked <= Ota.CHUNK) { this.acked = this.o.image.length; this.go("restarting"); this.onchange(); }
+        else return this.fail("timeout");
+      }
     }
     if (this.phase === "restarting" && since > 240000) return this.fail("noreturn");
   };
@@ -1460,7 +1478,8 @@ if (typeof module !== "undefined") module.exports = NPL;
     if (u.phase === "connecting" || u.phase === "asking") otaNote("Asking your adapter " + aid + " which firmware it has...");
     else if (u.phase === "starting") otaNote("Your adapter has build " + (u.from || "?") + ". Starting the update to build " + u.o.build + "...");
     else if (u.phase === "sending") otaNote("Sending build " + u.o.build + ": " + pct + "%. Keep this page open.");
-    else if (u.phase === "restarting") otaNote("Sent and checked. The adapter is restarting with build " + u.o.build + " on trial: it keeps it once it's back on the message server (up to 2 minutes)...");
+    else if (u.phase === "restarting") otaNote("Sent. The adapter is restarting with build " + u.o.build + " on trial: it keeps it once it's back on the message server. " +
+                                               "This can take up to 3 minutes: please leave the adapter plugged in until the page says how it went.");
     else if (u.phase === "done") otaNote("Updated: your adapter now runs build " + u.o.build + (u.from ? " (was " + u.from + ")" : "") + ".");
     else if (u.why === "same") { otaForce = true; $("bOta").textContent = "Send it anyway";
       otaNote("Your adapter already runs build " + u.o.build + ". Press \"Send it anyway\" to send it again (to try the update itself)."); }

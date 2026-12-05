@@ -63,7 +63,8 @@ class Adapter {
     if (l.startsWith("out ")) {
       const [, r, h] = l.split(" ");
       const p = NPL.fromHex(h);
-      this.m.publish("neopoolmd/v1/adapter/" + AID + "/fwst", p, r === "1" || this.forceRetain);
+      if (p[10] === 2 && this.loseRestart) broker.retained.set("neopoolmd/v1/adapter/" + AID + "/fwst", p);   // kept, but nobody hears it
+      else this.m.publish("neopoolmd/v1/adapter/" + AID + "/fwst", p, r === "1" || this.forceRetain);
       if (p[10] === 2 && !this.restarting) { this.restarting = true; setTimeout(() => this.onRestart && this.onRestart(), 20); }
     } else if (l.startsWith("flash ")) this.flashAns = l;
     else if (l === "ok") { const w = this.waiters.shift(); if (w) w(); }
@@ -155,6 +156,18 @@ async function freshBroker() { broker.retained.clear(); await wait(20); }
   check(flashSeen && flashSeen[1] === hx(NPL.sha256(NPL.fwImage(FILE).image)) && flashSeen[2] === "1",
         "the other slot holds exactly the image, marked to start on trial");
   check(u.progress() === 1, "progress reaches 100%");
+  a.off();
+}
+
+// the adapter's "restarting" never reaches the page: it still finds out how it went
+for (const [last, build, phase, why, what] of [[10, "new5678", "done", "", "updated"], [11, "old1234", "failed", "rolledback", "rolled back"]]) {
+  await freshBroker();
+  const a = new Adapter("old1234");
+  a.loseRestart = true;
+  a.onRestart = () => a.restart(build, last);
+  await wait(30);
+  const u = await update();
+  check(u.phase === phase && u.why === why, "the restart's status lost on the way: still reported as " + what);
   a.off();
 }
 
