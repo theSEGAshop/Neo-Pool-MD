@@ -24,7 +24,8 @@ against the firmware's own C, the settings block (read back by the firmware's ow
 | `bridge.c/.h` | the adapter's logic: watches the console's lines for its role, connects to it (in the opposite role) only while both consoles are on their link screen and the other adapter is there, passes packets both ways |
 | `chan.c/.h` | numbered, acknowledged packets between the two adapters, so a lost or repeated message on the server doesn't matter |
 | `npl_sec.c/.h` | the security: SHA-256 and HMAC, the page's sealed control messages, the adapter's answer, signed room messages (the formats are in the header) |
-| `pico/` | the firmware, for the Pico 2 W and the Pico W: core 1 runs the bridge on the console port without a pause, core 0 Wi-Fi and the message server; `config.h` the settings block in flash |
+| `npl_ota.c/.h` | firmware updates over Wi-Fi, the adapter's side: the signed pieces from the page, written into the other slot, checked, then a restart into it on trial (the messages are in the header) |
+| `pico/` | the firmware, for the Pico 2 W and the Pico W: core 1 runs the bridge on the console port without a pause, core 0 Wi-Fi and the message server; `config.h` the settings block in flash; `ab_layout.json` and `make_ab_uf2.py` the Pico 2 W's two-slot layout and its file |
 | `wiring/` | the wiring diagram |
 | `../.github/workflows/adapter.yml` | builds `npl_adapter.uf2` (Pico 2 W) and `npl_adapter_picow.uf2` (Pico W) on GitHub, runs the tests and puts the page online |
 
@@ -79,6 +80,45 @@ pin 6  TL  not connected (leave it unwired at both ends)
 
 ## Updating the firmware
 
+### Over Wi-Fi (Pico 2 W)
+
+In the page, step 1, open **Update the adapter over Wi-Fi** and press **Update over Wi-Fi**. The page sends the
+firmware next to it to your adapter through the message server (a few hundred KB, in signed 1 KB pieces), so
+the adapter can stay plugged into the Mega Drive. It takes a minute or so; keep the page open. The adapter's
+light flickers quickly while the pieces arrive.
+
+How it stays safe:
+
+- **Two copies.** The Pico 2 W's flash holds two copies of the firmware, slot A and slot B (1.5 MB each; the
+  settings stay in the last 4 KB, as before). The adapter runs from one and the update goes into the other,
+  so the copy that works is never touched.
+- **Only your page.** Every piece is signed with the adapter's own key, which only the page that made its file
+  knows. A page with another adapter code is refused ("doesn't recognise this page's adapter code").
+  Each update has its own random number from the adapter, so nothing recorded from an earlier one can be played back.
+- **Checked before it's used.** The first 4 KB (where the Pico's boot ROM finds firmware) is held back and
+  written last, only after the whole image's SHA-256 matches the one the page signed. A copy cut off half way
+  never looks like firmware.
+- **On approval.** The Pico restarts into the new copy *on trial* (the RP2350 boot ROM's "try before you buy").
+  The new copy keeps itself only once it's back on Wi-Fi and the message server, within 2 minutes; the page then
+  says **Updated**. If it can't get there, or it hangs (the boot ROM's watchdog), the Pico goes back to the old
+  copy by itself, and the page says it **went back to its old firmware**. Unplugging it during the trial does
+  the same.
+- **Not while linked.** The adapter refuses an update while it's paired, or while its Mega Drive is on the
+  LINK PLAY screen, so a game is never cut off.
+
+The original Pico W has no room for two copies and is updated over USB only.
+
+**The first time:** an adapter set up before Wi-Fi updates has one copy at the start of its flash and no
+slots. Make its file again and put it on over USB once (below). That file carries the slot layout (a partition
+table) as well as the firmware and your settings, so it's still one drag. From then on, updates can come over
+Wi-Fi; a USB update still works any time (it puts the firmware in slot A).
+
+The USB serial log shows it all: `UPDATE: running from slot A; updates over Wi-Fi go into slot B`, progress
+while the pieces arrive, `TRIAL: on the message server: approved` after the restart, or
+`UPDATE: the last update didn't approve itself` if it went back.
+
+### Over USB
+
 Make a new adapter file in the page (the newest firmware goes into it), then put it on the Pico. The easy way,
 in Chrome or Edge with the Pico plugged into the PC: press **Write it to the Pico**. The page restarts the Pico
 as its USB drive by itself (it asks for the Pico's port the first time and remembers it), then press the button
@@ -113,6 +153,7 @@ chip and can only be on or off; GP8 is a PWM pin.)
 | on | a steady breath, never fully off | linked |
 | - | three quick fades | the secure pairing has reached this adapter ("secured") |
 | fast flicker | fast flicker | no settings, or settings from before secure pairing: make its file in the browser page |
+| quick flicker (5 a second) | quick breaths | taking a firmware update over Wi-Fi |
 
 The USB serial port (115200) logs every stage: Wi-Fi, the message server (`MQTT CONNECT STATUS: 0`), the room
 (`ROOM: in ..., messages signed`; `ROOM: dropped a message ...` if anything unsigned turns up), then once a second while something changes a `CONSOLE ...` line: this console's lines and role,
@@ -220,7 +261,8 @@ builds `npl_adapter.uf2` and `npl_adapter_picow.uf2` (the run's artifact) and th
 page with the firmware, the emulator and the game (`web/neopool.bin`, if it's there) next to it on GitHub Pages (in the repository's Settings > Pages, set Source to "GitHub Actions" once).
 A tag `adapter-v1`, `adapter-v2`... also makes a release. By hand, with the Pico SDK 2.x and an Arm
 compiler: `cmake -S adapter/pico -B build -DPICO_BOARD=pico2_w && cmake --build build` (or
-`-B build-picow -DPICO_BOARD=pico_w` for the Pico W). After the tests pass on `main`, the workflow also
+`-B build-picow -DPICO_BOARD=pico_w` for the Pico W). The Pico 2 W build also makes `npl_adapter_ab.uf2`, the
+file with the two-slot layout that the workflow publishes as `npl_adapter.uf2` (it needs Python 3). After the tests pass on `main`, the workflow also
 commits both firmware files to `adapter/web/` for anyone serving the page from their own copy
 (`python -m http.server` in `adapter/web`, then open `http://localhost:8000/neopool_link.html`).
 
@@ -237,3 +279,10 @@ commits both firmware files to `adapter/web/` for anyone serving the page from t
   checked byte for byte against the firmware's C (`tests/sec_check.c`); the settings block against
   `pico/config.h` through `tests/config_check.c`; the UF2 builder for both boards.
 - `tests/sec_check.c` - `sec_check selftest`: SHA-256 and HMAC known answers, sealing, signing, tampering.
+- `tests/ota_check.c` - `ota_check selftest`: firmware updates on a pretend flash slot: a whole update, pieces
+  out of order or changed, replays from an earlier session, a cancel, the wrong SHA-256, not firmware, firmware
+  for another chip, refusals (paired or linked, no slots, a Pico W, too big), a stall, a flash write failing.
+- `node tests/web_ota_test.mjs` - the page's updater against `ota_check` (the adapter's own C) through a test
+  server: pieces lost on the way, the restart into the new build, a rolled-back update, every refusal, another
+  adapter code, a cancel, an offline adapter and one too old to answer; the two-slot adapter file.
+- `python3 tests/web_ota_ui_test.py <npl_adapter_ab.uf2>` - the same in the real page in headless Chrome.

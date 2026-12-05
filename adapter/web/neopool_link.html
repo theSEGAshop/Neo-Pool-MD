@@ -56,6 +56,8 @@ button:disabled { opacity: .45; cursor: default; }
 .idline b { color: var(--ivory); letter-spacing: .08em; }
 .note { margin-top: 12px; font-size: 14px; color: var(--ivory-dim); min-height: 1.5em; }
 .note.err { color: #FF9B8A; }
+.otabar { height: 8px; margin-top: 12px; border-radius: 999px; background: rgba(242,236,221,.15); overflow: hidden; }
+.otabar span { display: block; height: 100%; width: 0; background: var(--chalk); transition: width .2s; }
 details { margin-top: 12px; font-size: 14px; color: var(--ivory-dim); } summary { cursor: pointer; }
 
 /* the table: players are balls on the felt */
@@ -183,6 +185,17 @@ footer a { color: var(--chalk); }
         <p><b>Any browser:</b> hold the Pico's BOOTSEL button while you plug it in, and drag the file onto the drive it opens as. The Pico restarts by itself with the new file.</p>
         <p>Its light then shows how it's doing: a blink every 2 seconds means it's ready, and you can pair it here.</p>
         <p>Made your adapter file before secure pairing came in? Make it again and put it on the Pico: older files can't take part (the light flickers fast).</p>
+      </details>
+      <details id="otaBox">
+        <summary>Update the adapter over Wi-Fi</summary>
+        <p>Pico 2 W only. This sends the page's firmware to your adapter through the message server, so it can stay plugged into the Mega Drive. The adapter keeps its old firmware as well, and goes back to it by itself if the new one can't get back online within 2 minutes.</p>
+        <p>The first time, the adapter needs its file from "Make my adapter file" put on over USB once more: that file gives it room for two copies of the firmware.</p>
+        <div class="actions">
+          <button id="bOta" type="button">Update over Wi-Fi</button>
+          <button class="plain" id="bOtaStop" type="button" hidden>Cancel</button>
+        </div>
+        <div class="otabar" id="otaBar" hidden><span id="otaFill"></span></div>
+        <div class="note" id="otaNote" role="status"></div>
       </details>
       <details>
         <summary>More settings</summary>
@@ -468,7 +481,7 @@ var NPL = (function () {
 
   /* ---- the adapter's settings block and its UF2 (adapter/pico/config.h) ---- */
   var CONFIG_MAGIC = 0x414C504E, CONFIG_VERSION = 3, FLASH = 0x10000000, CONFIG_SIZE = 220;
-  var RP2350_ARM_S = 0xE48BFF59, RP2040 = 0xE48BFF56;
+  var RP2350_ARM_S = 0xE48BFF59, RP2040 = 0xE48BFF56, ABSOLUTE = 0xE48BFF57;
   /* the boards: each has its own firmware build (both made by the GitHub workflow) and its own flash size, and the
      settings go in the last 4 KB of it (config.h) */
   var BOARDS = {
@@ -526,19 +539,46 @@ var NPL = (function () {
     });
     return out;
   }
+  /* The Pico 2 W's file has the two-slot layout for updates over Wi-Fi (adapter/pico/make_ab_uf2.py): every block is
+     "absolute" (written where it says): the partition table at the start, the firmware in slot A. The settings
+     block goes in as an absolute block too. An older file (RP2350 blocks from 0x10000000, no layout) still works
+     the old way. Blocks flagged as extensions (the boot ROM's "ignore me" blocks) are kept in front as they are. */
+  var SLOT_A = 0x2000, SLOT_SIZE = 1536 * 1024;              /* adapter/npl_ota.h OTA_SLOT_A, OTA_SLOT_SIZE */
+  function isExt(b) { return (b.flags & 0x8000) !== 0; }
+  function hasLayout(blocks) { return blocks.some(function (b) { return b.fam === ABSOLUTE && !isExt(b) && b.addr === FLASH; }); }
   function buildUf2(firmware, page, board) {
     var bd = BOARDS[board] || BOARDS.pico2w, fam = bd.fam, at = configAddr(board), blocks = uf2Blocks(firmware);
+    if (fam === RP2350_ARM_S && hasLayout(blocks)) fam = ABSOLUTE;
     if (!blocks.some(function (b) { return (b.flags & UF2_FAMILY) && b.fam === fam; })) {
       var other = fam === RP2040 ? BOARDS.pico2w : BOARDS.picow;
-      throw new Error(blocks.some(function (b) { return b.fam === other.fam; }) ?
+      throw new Error(blocks.some(function (b) { return b.fam === other.fam || (other.fam === RP2350_ARM_S && hasLayout(blocks)); }) ?
         "That firmware is for the " + other.name + ", not the " + bd.name + ". Use " + bd.fw + "." : "That firmware isn't for the " + bd.name + ". Use " + bd.fw + ".");
     }
-    var main = blocks.filter(function (b) { return b.fam === fam && !(b.addr >= at && b.addr < at + 4096); });
+    var main = blocks.filter(function (b) { return b.fam === fam && !(fam === ABSOLUTE && isExt(b)) && !(b.addr >= at && b.addr < at + 4096); });
     if (!main.length) throw new Error("That UF2 has no firmware in it.");
     if (Math.max.apply(null, main.map(function (b) { return b.addr + b.size; })) > at) throw new Error("That firmware is too big for the adapter.");
     main.push({ flags: UF2_FAMILY, addr: at, size: 256, no: 0, num: 0, fam: fam, data: page });
     main.forEach(function (b, i) { b.no = i; b.num = main.length; });
-    return uf2Pack(blocks.filter(function (b) { return b.fam !== fam; }).concat(main));
+    return uf2Pack(blocks.filter(function (b) { return main.indexOf(b) < 0 && !(b.fam === fam && b.addr >= at && b.addr < at + 4096); }).concat(main));
+  }
+  /* the firmware image a Wi-Fi update sends: slot A's part of the layout file (or an older file's blocks from
+     0x10000000), and the build name the firmware carries ("NPL-BUILD:<build>", adapter/pico/main.c) */
+  function fwImage(file) {
+    var blocks = uf2Blocks(file), base, fam;
+    if (hasLayout(blocks)) { base = FLASH + SLOT_A; fam = ABSOLUTE; }
+    else if (blocks.some(function (b) { return b.fam === RP2350_ARM_S; })) { base = FLASH; fam = RP2350_ARM_S; }
+    else throw new Error("That firmware isn't for the Pico 2 W: only a Pico 2 W can be updated over Wi-Fi.");
+    var mine = blocks.filter(function (b) { return b.fam === fam && !isExt(b) && b.addr >= base && b.addr < base + SLOT_SIZE; });
+    if (!mine.length) throw new Error("That UF2 has no firmware in it.");
+    var end = Math.max.apply(null, mine.map(function (b) { return b.addr + b.size; })) - base, img = new Uint8Array(end).fill(0xFF);
+    mine.forEach(function (b) { img.set(b.data, b.addr - base); });
+    var tag = utf8("NPL-BUILD:"), build = "";
+    outer: for (var i = 0; i + tag.length < img.length; i++) {
+      for (var k = 0; k < tag.length; k++) if (img[i + k] !== tag[k]) continue outer;
+      for (var j = i + tag.length; j < img.length && img[j] && build.length < 23; j++) build += String.fromCharCode(img[j]);
+      break;
+    }
+    return { image: img, build: build || "unknown" };
   }
 
   /* ---- the lobby: who's here, challenges, pairing two adapters into a room ----
@@ -1029,7 +1069,164 @@ var NPL = (function () {
     if (this.ackDue && now - this.ackSince >= 60) { this.raw("A", [this.rxNext >> 8 & 255, this.rxNext & 255]); this.ackDue = false; }
   };
 
-  return { BROKERS: BROKERS, PREFIX: PREFIX, Mqtt: Mqtt, VAdapter: VAdapter, Gift: Gift, GiftProto: GiftProto, earned: earned, fletcher: fletcher, topicMatch: topicMatch, configBlock: configBlock, buildUf2: buildUf2, COUNTRIES: COUNTRIES,
+  /* ---- firmware updates over Wi-Fi: the page's side (adapter/npl_ota.h has the messages; tests/web_ota_test.mjs
+   * runs this against the adapter's C). The page sends the image in signed pieces on adapter/<id>/fw; the adapter
+   * answers with signed statuses on adapter/<id>/fwst, writes the pieces into its other slot, checks the whole
+   * image's SHA-256 and restarts into it on trial. The new copy approves itself once it's back on the message
+   * server, so the page knows it worked when the adapter reports the new build as "updated"; a copy that can't
+   * get back rolls back to the old one, which says so. ---- */
+  var Ota = {
+    CHUNK: 1024, BUILD_MAX: 23,
+    READY: 0, RECEIVING: 1, RESTARTING: 2, REFUSED: 3,
+    F_LAYOUT: 1, F_SLOT_B: 2, F_PICO2W: 4,
+    CODES: { 0: "", 1: "busy", 2: "nolayout", 3: "board", 4: "badtag", 5: "toobig", 6: "flash", 7: "hash", 8: "notimage", 9: "timeout",
+             10: "updated", 11: "rolledback", 12: "cancelled" },
+    tag: function (key, label, id, body, n) { return hmac(key, label, id, body).subarray(0, n); },
+    hello: function () { return new Uint8Array([72, 1]); },
+    begin: function (key, id, nonce, size, sha, build) {
+      var b = utf8(String(build).slice(0, 23)), body = cat(new Uint8Array([66, 1]), nonce, be32(size), sha, new Uint8Array([b.length]), b);
+      return cat(body, Ota.tag(key, "NPLB", id, body, 16));
+    },
+    chunk: function (key, id, nonce, off, data) {
+      var body = cat(new Uint8Array([67, 1]), nonce, be32(off), data);
+      return cat(body, Ota.tag(key, "NPLC", id, body, 12));
+    },
+    cancel: function (key, id, nonce) {
+      var body = cat(new Uint8Array([88, 1]), nonce);
+      return cat(body, Ota.tag(key, "NPLX", id, body, 16));
+    },
+    /* a status, if its tag checks: { nonce, state, code, flags, next, size, build } */
+    open: function (key, id, m) {
+      if (!m || m.length < 34 || m[0] !== 83 || m[1] !== 1 || m.length !== 22 + m[21] + 12) return null;
+      if (!same(Ota.tag(key, "NPLS", id, m.subarray(0, m.length - 12), 12), m.subarray(m.length - 12))) return null;
+      var r32 = function (o) { return ((m[o] << 24) | (m[o + 1] << 16) | (m[o + 2] << 8) | m[o + 3]) >>> 0; };
+      return { nonce: m.slice(2, 10), state: m[10], code: m[11], flags: m[12], next: r32(13), size: r32(17), build: dec.decode(m.subarray(22, 22 + m[21])) };
+    }
+  };
+
+  /* One update, start to finish. o: { WebSocket, url, aid, akey, image, build, onchange, now, windowSize (8), force }
+   * u.phase: "connecting", "asking", "starting", "sending", "restarting", "done", "failed"
+   * u.why (failed): "offline", "old" (its firmware can't take updates over Wi-Fi), "badkey", "busy", "nolayout",
+   *   "board", "toobig", "flash", "hash", "notimage", "timeout", "rolledback", "noreturn", "cancelled", "same" */
+  function Updater(o) {
+    this.o = o; this.phase = "connecting"; this.why = ""; this.st = null; this.online = null; this.badTag = false;
+    this.sent = 0; this.acked = 0; this.begins = 0; this.from = "";
+    this.window = o.windowSize || 8;                  /* pieces in flight: 8 KB, inside the adapter's TCP window (lwipopts.h TCP_WND) */
+    this.sha = sha256(o.image);
+    this.onchange = o.onchange || function () {};
+  }
+  Updater.prototype.clock = function () { return this.o.now ? this.o.now() : Date.now(); };
+  Updater.prototype.t = function (k) { return PREFIX + "adapter/" + this.o.aid + "/" + k; };
+  Updater.prototype.progress = function () { return this.o.image.length ? this.acked / this.o.image.length : 0; };
+  Updater.prototype.start = function () {
+    var self = this, m = this.m = new Mqtt(this.o.WebSocket);
+    m.onconnect = function () {
+      if (self.phase === "connecting") self.go("asking");
+      m.subscribe(self.t("status")); m.subscribe(self.t("fwst"));
+      self.onchange();
+    };
+    m.onclose = function () {
+      if (self.phase !== "done" && self.phase !== "failed" && !self.stopped)
+        self.timers.push(setTimeout(function () { if (!self.stopped) m.connect(self.o.url, { clientId: "npu-" + newUid(), keepalive: 30 }); }, 2000));
+    };
+    m.onmessage = function (topic, p, retained) { self.got(topic, p, retained); };
+    this.timers = [];
+    m.connect(this.o.url, { clientId: "npu-" + newUid(), keepalive: 30 });
+    this.timers.push(setInterval(function () { self.tick(self.clock()); }, 100));
+    this.since = this.clock();
+  };
+  Updater.prototype.stop = function () {
+    this.stopped = true;
+    (this.timers || []).forEach(function (t) { clearTimeout(t); clearInterval(t); });
+    if (this.m) this.m.close(true);
+  };
+  Updater.prototype.go = function (phase) { this.phase = phase; this.since = this.clock(); };
+  Updater.prototype.fail = function (why) { this.why = why; this.go("failed"); this.stop(); this.onchange(); };
+  Updater.prototype.send = function (bytes) { this.m.publish(this.t("fw"), bytes, false); };
+  Updater.prototype.sendBegin = function () {
+    this.begins++; this.beginNonce = this.st.nonce;
+    this.send(Ota.begin(this.o.akey, this.o.aid, this.st.nonce, this.o.image.length, this.sha, this.o.build));
+    this.go("starting");
+  };
+  /* asking: once the adapter is online and its status is in, check it can take this update and begin */
+  Updater.prototype.ask = function () {
+    var s = this.st;
+    if (this.phase !== "asking" || !s || this.online !== true) return;
+    if (!(s.flags & Ota.F_PICO2W)) return this.fail("board");
+    if (!(s.flags & Ota.F_LAYOUT)) return this.fail("nolayout");
+    if (s.state === Ota.RESTARTING) return;            /* an earlier update still finishing: wait for it */
+    if (s.build === this.o.build && !this.o.force) return this.fail("same");
+    this.sendBegin();
+  };
+  /* Statuses the server kept (retained) are only read while asking: after that only live answers count, so an old
+     status read again (after a reconnect) is never taken for an answer. */
+  Updater.prototype.got = function (topic, p, retained) {
+    if (topic === this.t("status")) {
+      var text = dec.decode(p);
+      this.online = text === "1" ? true : text === "0" ? false : this.online;
+      this.ask(); this.onchange(); return;
+    }
+    if (topic !== this.t("fwst")) return;
+    var s = Ota.open(this.o.akey, this.o.aid, p);
+    if (!s) { if (p.length) this.badTag = true; this.onchange(); return; }
+    if (retained && this.phase !== "asking") return;
+    this.st = s; this.heard = this.clock();
+    var code = Ota.CODES[s.code] || "";
+    if (this.phase === "asking") { if (!this.from) this.from = s.build; this.ask(); }
+    else if (this.phase === "starting") {
+      if (s.state === Ota.RECEIVING && s.size === this.o.image.length && s.build === this.o.build) {
+        this.sent = this.acked = s.next; this.progressAt = this.clock(); this.go("sending"); this.pump();
+      } else if (!same(s.nonce, this.beginNonce)) {      /* our begin carried an old nonce: here's the new one */
+        if (this.begins < 4) this.sendBegin(); else return this.fail("timeout");
+      } else if (s.state === Ota.REFUSED) return this.fail(code === "badtag" ? "badkey" : code || "timeout");
+    } else if (this.phase === "sending") {
+      if (s.state === Ota.RECEIVING) {
+        if (s.next > this.acked) { this.acked = s.next; this.progressAt = this.clock(); }
+        else if (s.next === this.acked && this.sent > this.acked && this.clock() - (this.resentAt || 0) > 500) {
+          this.sent = this.acked; this.resentAt = this.clock();       /* a later piece arrived first: one was lost, send again from it */
+        }
+        this.pump();
+      } else if (s.state === Ota.RESTARTING) { this.acked = this.o.image.length; this.go("restarting"); }
+      else return this.fail(code || "timeout");
+    } else if (this.phase === "restarting" && s.state === Ota.READY) {
+      if (code === "updated" && s.build === this.o.build) { this.go("done"); this.stop(); }
+      else if (code === "rolledback") return this.fail("rolledback");
+    }
+    this.onchange();
+  };
+  Updater.prototype.pump = function () {
+    var n = this.o.image.length, C = Ota.CHUNK;
+    if (this.sent < this.acked) this.sent = this.acked;
+    while (this.sent < n && this.sent - this.acked < this.window * C) {
+      var k = Math.min(C, n - this.sent);
+      this.send(Ota.chunk(this.o.akey, this.o.aid, this.st.nonce, this.sent, this.o.image.subarray(this.sent, this.sent + k)));
+      this.sent += k;
+    }
+  };
+  Updater.prototype.tick = function (now) {
+    var since = now - this.since;
+    if (this.phase === "connecting" && since > 20000) return this.fail("offline");
+    if (this.phase === "asking") {
+      if (this.online === false && since > 3000) return this.fail("offline");
+      if (!this.st && this.online && !this.helloAt) { this.helloAt = now; this.send(Ota.hello()); }   /* no status kept: ask */
+      if (since > 8000) return this.fail(this.badTag ? "badkey" : this.online ? "old" : "offline");
+    }
+    if (this.phase === "starting" && since > 6000) {
+      if (this.begins < 4) { this.send(Ota.hello()); this.since = now; this.begins++; }   /* the answer may have been lost */
+      else return this.fail(this.badTag ? "badkey" : "offline");
+    }
+    if (this.phase === "sending") {
+      if (now - this.progressAt > 2000) { this.sent = this.acked; this.progressAt = now; this.pump(); }   /* resend what wasn't acknowledged */
+      if (now - this.heard > 30000) return this.fail("timeout");
+    }
+    if (this.phase === "restarting" && since > 240000) return this.fail("noreturn");
+  };
+  Updater.prototype.cancel = function () {
+    if (this.st && (this.phase === "sending" || this.phase === "starting")) this.send(Ota.cancel(this.o.akey, this.o.aid, this.st.nonce));
+    this.fail("cancelled");
+  };
+
+  return { BROKERS: BROKERS, PREFIX: PREFIX, Ota: Ota, Updater: Updater, fwImage: fwImage, ABSOLUTE: ABSOLUTE, SLOT_A: SLOT_A, SLOT_SIZE: SLOT_SIZE, Mqtt: Mqtt, VAdapter: VAdapter, Gift: Gift, GiftProto: GiftProto, earned: earned, fletcher: fletcher, topicMatch: topicMatch, configBlock: configBlock, buildUf2: buildUf2, COUNTRIES: COUNTRIES,
            uf2Blocks: uf2Blocks, uf2Pack: uf2Pack, Lobby: Lobby, newAdapterId: newAdapterId, newRoom: newRoom, newUid: newUid,
            CONFIG_ADDR: CONFIG_ADDR, RP2350_ARM_S: RP2350_ARM_S, RP2040: RP2040, BOARDS: BOARDS, configAddr: configAddr, WSEC: WSEC, Sec: Sec, Keys: Keys, sha256: sha256, hmac: hmac, toHex: toHex, fromHex: fromHex,
            randBytes: randBytes, nextCtr: nextCtr };
@@ -1072,7 +1269,8 @@ if (typeof module !== "undefined") module.exports = NPL;
   Object.keys(NPL.BOARDS).forEach(function (k) {
     var o = document.createElement("option"); o.value = k; o.textContent = NPL.BOARDS[k].name + (k === "pico2w" ? " (recommended)" : ""); $("fBoard").appendChild(o);
   });
-  function showBoard() { $("fBoard").value = board; $("driveName").textContent = NPL.BOARDS[board].drive; $("fwName").textContent = NPL.BOARDS[board].fw; }
+  function showBoard() { $("fBoard").value = board; $("driveName").textContent = NPL.BOARDS[board].drive; $("fwName").textContent = NPL.BOARDS[board].fw;
+                         $("otaBox").hidden = board !== "pico2w"; }
   showBoard();
   $("fBoard").onchange = function () { board = $("fBoard").value; store.set("board", board); showBoard(); $("bWrite").hidden = true; built = null; writeStage = "restart"; };
   NPL.WSEC.forEach(function (x) { var o = document.createElement("option"); o.value = x[0]; o.textContent = x[1]; $("fWsec").appendChild(o); });
@@ -1216,6 +1414,57 @@ if (typeof module !== "undefined") module.exports = NPL;
                      ". Close any other program that has it open (a serial monitor), or hold BOOTSEL while you plug the Pico in. Then press the button again.", true);
     });
   };
+  /* ---- step 1b: updating the adapter over Wi-Fi (NPL.Updater) ---- */
+  var updater = null, otaForce = false, otaFrom = "";
+  function otaNote(t, err) { $("otaNote").textContent = t; $("otaNote").className = "note" + (err ? " err" : ""); }
+  var OTA_WHY = {
+    offline: "Your adapter isn't online. Plug it in, give it a moment (a blink every 2 seconds), then try again.",
+    old: "Your adapter's firmware is from before Wi-Fi updates. Make your adapter file and put it on over USB once (step 1): after that, updates can come over Wi-Fi.",
+    nolayout: "Your adapter needs its file put on over USB once more first: the new file gives it room for two copies of the firmware. Then updates can come over Wi-Fi.",
+    board: "That's an original Pico W: it can only be updated over USB (\"Make my adapter file\").",
+    badkey: "Your adapter doesn't recognise this page's adapter code. Update it from the computer you made its file on (or copy that adapter code into More settings here).",
+    busy: "Your adapter is paired or its Mega Drive is on LINK PLAY. End the pairing (step 2) and leave the LINK PLAY screen, then try again.",
+    toobig: "That firmware is too big for the adapter.",
+    flash: "The adapter couldn't write the new firmware into its flash. It's still on its old firmware. Try again, or update over USB.",
+    hash: "The new firmware arrived damaged, so the adapter didn't use it. It's still on its old firmware. Try again.",
+    notimage: "The adapter says that isn't firmware for it. It's still on its old firmware.",
+    timeout: "The update stalled (nothing got through for 30 seconds). The adapter is still on its old firmware. Try again.",
+    rolledback: "The new firmware started but couldn't get back online, so the adapter went back to its old firmware by itself. Nothing is lost. Check its USB log for why, or update over USB.",
+    noreturn: "The adapter restarted with the new firmware but hasn't been heard from since. Give it a minute: if the new one can't get online, it goes back to the old one by itself.",
+    cancelled: "Cancelled. The adapter is still on its old firmware."
+  };
+  function otaRender(u) {
+    var pct = Math.round(u.progress() * 100);
+    $("otaBar").hidden = !(u.phase === "sending" || u.phase === "restarting");
+    $("otaFill").style.width = pct + "%";
+    $("bOtaStop").hidden = !(u.phase === "starting" || u.phase === "sending");
+    $("bOta").disabled = !(u.phase === "done" || u.phase === "failed");
+    if (u.phase === "connecting" || u.phase === "asking") otaNote("Asking your adapter " + aid + " which firmware it has...");
+    else if (u.phase === "starting") otaNote("Your adapter has build " + (u.from || "?") + ". Starting the update to build " + u.o.build + "...");
+    else if (u.phase === "sending") otaNote("Sending build " + u.o.build + ": " + pct + "%. Keep this page open.");
+    else if (u.phase === "restarting") otaNote("Sent and checked. The adapter is restarting with build " + u.o.build + " on trial: it keeps it once it's back on the message server (up to 2 minutes)...");
+    else if (u.phase === "done") otaNote("Updated: your adapter now runs build " + u.o.build + (u.from ? " (was " + u.from + ")" : "") + ".");
+    else if (u.why === "same") { otaForce = true; $("bOta").textContent = "Send it anyway";
+      otaNote("Your adapter already runs build " + u.o.build + ". Press \"Send it anyway\" to send it again (to try the update itself)."); }
+    else otaNote(OTA_WHY[u.why] || "The update didn't work (" + u.why + ").", true);
+    if (u.phase === "done" || u.phase === "failed") { updater = null; if (u.why !== "same") { otaForce = false; $("bOta").textContent = "Update over Wi-Fi"; } }
+  }
+  $("bOta").onclick = function () {
+    if (updater) return;
+    if (board !== "pico2w") { otaNote(OTA_WHY.board, true); return; }
+    if (lobby && lobby.room) { otaNote("End the pairing first (step 2): the adapter won't update while it's paired.", true); return; }
+    $("bOta").disabled = true; otaNote("Loading the firmware...");
+    firmware().then(function (file) {
+      var f = NPL.fwImage(file), force = otaForce;
+      otaForce = false; $("bOta").textContent = "Update over Wi-Fi";
+      var u = updater = new NPL.Updater({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, aid: aid, akey: keyOf(aid), image: f.image,
+                                          build: f.build, force: force, onchange: function () { otaRender(u); } });
+      u.start(); otaRender(u);
+    }).catch(function (e) { $("bOta").disabled = false; otaNote(e.message || String(e), true); });
+  };
+  $("bOtaStop").onclick = function () { if (updater) updater.cancel(); };
+  window.addEventListener("beforeunload", function (e) { if (updater && (updater.phase === "sending" || updater.phase === "starting")) { e.preventDefault(); e.returnValue = ""; } });
+
   $("fName").onchange = function () { store.set("name", playerName()); if (lobby) lobby.rename(playerName()); };
   $("fSsid").onchange = function () { store.set("ssid", $("fSsid").value.trim()); };
   $("bNewAid").onclick = function () { var id = NPL.newAdapterId(); keyHex(id); $("fAid").value = id + "-" + keyHex(id); $("fAid").onchange(); };
