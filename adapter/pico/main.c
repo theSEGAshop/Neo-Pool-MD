@@ -59,6 +59,7 @@
 #include "../chan.h"
 #include "../npl_sec.h"
 #include "../npl_ota.h"
+#include "../radio/radio_pico.h"         /* the Mega Drive Media Centre's radio (MDMC) */
 #ifndef NPL_FW_BUILD
 #define NPL_FW_BUILD "local"              /* the workflow passes the commit it built */
 #endif
@@ -156,6 +157,25 @@ static void link_timing(void)
     reads_per_ms = 20000u * 1000u / us;
 }
 
+/* the channel's housekeeping: core 0's frames for core 1, and the channel's timers (also while the radio runs,
+   so core 0 never waits on a full ring and the other adapter isn't left hanging) */
+static void core1_chan(void)
+{
+    uint8_t f[FMAX];
+    const uint32_t now = (uint32_t)(time_us_64() / 1000);
+    int n;
+    while ((n = ring_get(&to_link, f)) >= 0) {
+        if (f[0] == 'U' && n >= 3) chan_up(&ch, true, (uint16_t)(f[1] << 8 | f[2]), now);   /* in a room */
+        else if (f[0] == 'X') { if (ch.up) chan_up(&ch, false, 0, now); }                   /* out of it */
+        else if (f[0] == 'M' && n > 1 + CH_ID) {                                             /* from the room */
+            char id[CH_ID + 1];
+            memcpy(id, &f[1], CH_ID); id[CH_ID] = 0;
+            chan_in(&ch, id, &f[1 + CH_ID], (uint16_t)(n - 1 - CH_ID));
+        }
+    }
+    chan_tick(&ch, now);
+}
+
 static void core1_main(void)
 {
     flash_safe_execute_core_init();                    /* core 0 may pause this core for a moment to write the flash */
@@ -163,21 +183,16 @@ static void core1_main(void)
     link_timing();
     chan_init(&ch, &br, chan_out, 0);
     uint64_t next = time_us_64();
-    uint8_t f[FMAX];
     for (;;) {
-        const uint32_t now = (uint32_t)(time_us_64() / 1000);
-        int n;
-        while ((n = ring_get(&to_link, f)) >= 0) {
-            if (f[0] == 'U' && n >= 3) chan_up(&ch, true, (uint16_t)(f[1] << 8 | f[2]), now);   /* in a room */
-            else if (f[0] == 'X') { if (ch.up) chan_up(&ch, false, 0, now); }                   /* out of it */
-            else if (f[0] == 'M' && n > 1 + CH_ID) {                                             /* from the room */
-                char id[CH_ID + 1];
-                memcpy(id, &f[1], CH_ID); id[CH_ID] = 0;
-                chan_in(&ch, id, &f[1 + CH_ID], (uint16_t)(n - 1 - CH_ID));
-            }
-        }
+        core1_chan();
         bridge_service(&br, 64);
-        chan_tick(&ch, now);
+        /* the Mega Drive Media Centre says hello on the same lines while the Neo-Pool link isn't in use */
+        if (!br.armed && radio_sniff()) {
+            printf("MDMC: the Mega Drive Media Centre is on the console: radio mode (build %s)\n", FW_BUILD);
+            radio_core1(core1_chan);
+            printf("MDMC: the console has gone quiet: back to the Neo-Pool link\n");
+            next = time_us_64();
+        }
         if (time_us_64() >= next) {                    /* 60 Hz, like the console's frames */
             next += 16667;
             bridge_frame(&br);
@@ -805,7 +820,8 @@ int main(void)
     for (int p = PIN_D0; p <= PIN_OURS; p++) gpio_disable_pulls(p);
     shifter_check();
     led_ext_init();                                    /* the external LED: PWM, off (fine with nothing fitted) */
-    multicore_launch_core1(core1_main);                /* the console is looked after from now on */
+    static uint32_t core1_stack[8192];                 /* 32 KB: the radio's MP3 decoder runs on core 1 */
+    multicore_launch_core1_with_stack(core1_main, core1_stack, sizeof core1_stack);   /* the console is looked after from now on */
     sleep_ms(20);
     printf("NEO-POOL ADAPTER: core 1 reads the console's lines %lu times/ms; settle %u reads, strobe %u reads\n",
            (unsigned long)reads_per_ms, (unsigned)br.L.settle_reads, (unsigned)br.L.edge_reads);
@@ -818,7 +834,8 @@ int main(void)
     if (cyw43_arch_init_with_country(country)) { printf("CYW43 INIT FAILED\n"); for (;;) tight_loop_contents(); }
     if (!have_cfg) {                                /* no settings: fast flicker, the console side still idles */
         printf("NO SETTINGS at flash+0x%x (magic %08lx): make the .uf2 with the browser page\n", CONFIG_OFFSET, (unsigned long)cfg->magic);
-        for (;;) { led((to_ms_since_boot(get_absolute_time()) / 60) & 1); usb_command(); sleep_ms(10); }
+        radio_net_wifi(RNET_NOCFG, "", "", FW_BUILD);  /* MDMC shows "no Wi-Fi settings" */
+        for (;;) { led((to_ms_since_boot(get_absolute_time()) / 60) & 1); usb_command(); radio_net_poll(to_ms_since_boot(get_absolute_time())); sleep_ms(10); }
     }
     snprintf(client_id, sizeof client_id, "npl-%s-%04x", cfg->id, (unsigned)(time_us_32() & 0xFFFF));
     snprintf(t_status, sizeof t_status, PREFIX "adapter/%s/status", cfg->id);
@@ -834,6 +851,7 @@ int main(void)
     static uint8_t pend[FMAX + SEC_TAG]; static int pend_n = -1;
     for (;;) {
         if (!wifi) {
+            radio_net_wifi(RNET_WIFI_DOWN, cfg->ssid, "", FW_BUILD);
             led(false);
             cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);     /* start clean after a drop */
             printf("WIFI: joining \"%s\"...\n", cfg->ssid);
@@ -852,6 +870,7 @@ int main(void)
                The same setting as MicroPython's wlan.config(pm=0xa11140). */
             cyw43_wifi_pm(&cyw43_state, cyw43_pm_value(CYW43_NO_POWERSAVE_MODE, 200, 1, 1, 10));
             printf("WIFI UP! IP: %s\n", ip4addr_ntoa(netif_ip4_addr(netif_default)));
+            radio_net_wifi(RNET_WIFI_UP, cfg->ssid, ip4addr_ntoa(netif_ip4_addr(netif_default)), FW_BUILD);
             if (!open && cfg->wsec == WSEC_AUTO) tries &= 1;   /* keep using what worked */
             retry_at_us = 0;
         }
@@ -878,6 +897,7 @@ int main(void)
             while (ring_get(&to_net, f) >= 0) {}       /* nowhere to send them */
         }
         led_frame(wifi);
+        radio_net_poll(to_ms_since_boot(get_absolute_time()));
         usb_command();
         if (mq_st == MQ_UP && room_live) link_log();
         const uint32_t ms = to_ms_since_boot(get_absolute_time());

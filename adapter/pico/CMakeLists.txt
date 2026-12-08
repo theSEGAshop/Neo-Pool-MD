@@ -25,10 +25,23 @@ add_executable(npl_adapter
     ../npl_sec.c
     ../npl_ota.c
     ../../src/link.c
+    ../radio/radio_pico.c
+    ../radio/radio_net.c
+    ../radio/radio_link.c
+    ../radio/http_parse.c
+    ../radio/rb_json.c
 )
-target_include_directories(npl_adapter PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/..)
+# the Mega Drive Media Centre's radio (../radio): MP3 decoding only on the Pico 2 W; the Pico W answers MDMC
+# with "no radio on this Pico"
+if (PICO_BOARD STREQUAL "pico2_w")
+    target_sources(npl_adapter PRIVATE ../radio/radio_dsp.c)
+endif()
+pico_generate_pio_header(npl_adapter ${CMAKE_CURRENT_LIST_DIR}/../radio/mdmc_link.pio)
+target_include_directories(npl_adapter PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_CURRENT_LIST_DIR}/../radio)
 target_link_libraries(npl_adapter
     pico_stdlib
+    hardware_pio
+    hardware_dma
     pico_bootrom
     pico_flash
     pico_rand
