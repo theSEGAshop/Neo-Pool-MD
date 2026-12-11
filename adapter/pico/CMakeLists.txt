@@ -37,6 +37,7 @@ if (PICO_BOARD STREQUAL "pico2_w")
     target_sources(npl_adapter PRIVATE ../radio/radio_dsp.c)
 endif()
 pico_generate_pio_header(npl_adapter ${CMAKE_CURRENT_LIST_DIR}/../radio/mdmc_link.pio)
+pico_generate_pio_header(npl_adapter ${CMAKE_CURRENT_LIST_DIR}/../radio/msmc_link.pio)
 target_include_directories(npl_adapter PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_CURRENT_LIST_DIR}/../radio)
 target_link_libraries(npl_adapter
     pico_stdlib

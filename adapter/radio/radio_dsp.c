@@ -6,6 +6,7 @@
 #define MINIMP3_NO_SIMD
 #include "minimp3.h"
 #include "radio_dsp.h"
+#include "msmc_gate.h"
 #include "radio_link.h"
 
 #if defined(__arm__)
@@ -104,6 +105,9 @@ static inline uint8_t to_u8(float y)
     return (uint8_t)v;
 }
 
+/* the same for a Master System: one of its 16 levels, through the noise gate (msmc_gate.h) */
+static msmc_quant_t msq;
+
 /* one mono input sample in; zero or more output samples into the PCM ring */
 static void push(float x, float step)
 {
@@ -117,7 +121,7 @@ static void push(float x, float step)
         const float *s = &hist[hpos];                       /* oldest .. newest */
         float y = 0;
         for (int k = 0; k < NTAPS; k++) y += s[k] * h[k];
-        pcm.b[pcm.w % PCM_RING] = to_u8(y);
+        pcm.b[pcm.w % PCM_RING] = rlk.sms ? msmc_quant(&msq, y, rlk.volume, 7800.0f) : to_u8(y);   /* (the gate needs the rate roughly) */
         BARRIER();
         pcm.w++;
         dsp.samples_out++;
@@ -131,8 +135,9 @@ void dsp_poll(bool pal)
     /* the console plays one sample a scanline: a fixed rate set by its crystal (53.693175 MHz NTSC, 53.203424 MHz
        PAL, 3420 clocks a line). Kept fixed: firmware 02-10 "measured" it from what the console took, but that
        comes in lumps, so the rate (and the pitch) wandered by up to 1% every few seconds - a vibrato. */
-    const float out_hzf = pal ? 15556.5f : 15699.8f;
-    const uint32_t out_hz = pal ? 15557 : 15700;
+    /* a Master System (MSMC) plays a sample every other line: its own rate (mdmc_proto.h) */
+    const float out_hzf = rlk.sms ? (pal ? MSMC_HZ_PAL : MSMC_HZ_NTSC) : pal ? 15556.5f : 15699.8f;
+    const uint32_t out_hz = (uint32_t)(out_hzf + 0.5f);
     dsp.out_hz = out_hz;
     for (int guard = 0; guard < 4; guard++) {
         if (pcm_room() < 1300) {                           /* a frame makes up to ~1100 samples (8 kHz input) */

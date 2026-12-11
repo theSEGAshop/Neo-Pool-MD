@@ -1,4 +1,5 @@
-/* mdmc_proto.h - Mega Drive Media Centre (MDMC) <-> Neo-Pool-MD link adapter (Pico 2 W in port 2).
+/* mdmc_proto.h - Mega Drive Media Centre (MDMC) and Master System Media Centre (MSMC) <-> Neo-Pool-MD link
+ * adapter (Pico 2 W in port 2).
  * TSS Studios. Shared by the adapter firmware (adapter/radio) and the test bench; the Mega Drive side
  * (md/src/rlink.s, md/inc/rlink.h) uses the same numbers.
  *
@@ -18,11 +19,27 @@
  * Finding each other: the adapter normally runs the Neo-Pool link (bridge.c), which never answers a TR
  * strobe while it isn't linked. MDMC sends MDMC_CMD_HELLO ("MDMC", version, flags) until it gets an answer.
  * The adapter's bridge loop recognises the first 8 nibbles ("MDMC") by itself, switches to radio mode and
- * answers the next HELLO properly. No command from the console for MDMC_IDLE_MS: back to the Neo-Pool link. */
+ * answers the next HELLO properly. No command from the console for MDMC_IDLE_MS: back to the Neo-Pool link.
+ *
+ * The Master System (MSMC, the Master System Media Centre; also a Mega Drive running in Master System mode) can't
+ * drive D0-D3: on its controller ports only TR and TH can be outputs. So its link differs in the COMMAND only:
+ *  1s. COMMAND SMS -> Pico, 64 bits, highest bit of byte 0 first, on TH, clocked by TR. For each bit the console
+ *              sets TH to the bit (TR high), then pulls TR low; the Pico samples TH on that falling edge. No
+ *              answer per bit (the Pico is far quicker than the Z80). Then TR goes high again.
+ *  2s. TURN    as above, except the Pico never drives TH: the console knows the answer has started when D0-D3
+ *              read 0xD (the high nibble of MDMC_MAGIC) after it pulled TR low.
+ *  3s/4s       STREAM and END exactly as above.
+ * In Master System mode the adapter never drives TH (the console does); the console never drives D0-D3.
+ * MSMC's HELLO is "MSMC" (cmd 'M' 'S' 'M' 'C' version flags 0 0) with MDMC_F_SMS in the flags. The adapter's
+ * bridge loop tells the two apart at the first strobe: from a Master System D0-D3 float high (0xF).
+ * Its sound is different too (MDMC_F_SMS): one 4-bit sample a nibble (the 16 levels of msmc_levels.h, played on the
+ * PSG's three volume registers), high nibble first, at the Master System's play rate: a sample every other
+ * scanline in its 192-line display and vertical blank alike (NTSC: 131 a frame, 7849.9 Hz; PAL: 156 a frame,
+ * 7753.4 Hz). "Audio bytes" still counts bytes (two samples each). */
 #ifndef MDMC_PROTO_H
 #define MDMC_PROTO_H
 
-#define MDMC_VERSION        2
+#define MDMC_VERSION        3       /* 3: keeping in step (below). A console sending 2 gets the old behaviour. */
 
 /* command byte 0 */
 #define MDMC_CMD_HELLO      0x4D    /* 'M' 'D' 'M' 'C' version flags 0 0 */
@@ -31,7 +48,12 @@
    bytes 4-7 (0..4), bit 4 PAL (50 Hz: 312 samples a frame), bit 5 paused (send no audio) */
 #define MDMC_F_PAL          0x10
 #define MDMC_F_PAUSE        0x20
-/* HELLO byte 5 flags: bit 4 PAL, as above */
+#define MDMC_F_SMS          0x40    /* the console is a Master System (MSMC): 4-bit samples at its own rate */
+#define MDMC_F_ACK          0x08    /* (version 3) A: the D bit of the last message chunk the console took */
+#define MDMC_F_UP           0x80    /* (version 3) U: this FRAME's up-bytes' bit */
+/* HELLO byte 5 flags: bit 4 PAL, bit 6 SMS, as above */
+#define MSMC_HZ_NTSC        7849.9f /* 131 samples a frame x 59.922 Hz */
+#define MSMC_HZ_PAL         7753.4f /* 156 samples a frame x 49.701 Hz */
 
 /* stream header */
 #define MDMC_HDR_BYTES      8
@@ -41,6 +63,26 @@
    [7] check: sum of [0..6] ^ 0x5A */
 #define MDMC_AUDIO_MAX      510
 #define MDMC_MSG_MAX        60
+#define MDMC_H4_UPACK       0x80    /* (version 3) header byte 4 bit 7: the U bit of the last up-bytes taken */
+#define MDMC_H4_DBIT        0x40    /* (version 3) header byte 4 bit 6: this answer's message chunk's D bit */
+#define MDMC_H4_COUNT       0x3F    /* header byte 4: message bytes (0..60) */
+/* Keeping in step (MDMC_VERSION 3, the console says so in its HELLO). A transaction can fail part-way (a damaged
+ * header, no answer, a reset); before version 3 the message bytes it carried were lost, and both sides went on
+ * reading the next ones from the middle of a message (lists half-drawn, stray letters, requests ignored).
+ *  - up: the console only drops its up-bytes once the header's UPACK bit equals the U bit it sent them with;
+ *    until then each FRAME sends the same bytes with the same U. The adapter takes bytes whose U is the one
+ *    it expects (then expects the other) and ignores a repeat.
+ *  - down: the adapter repeats the same chunk of message bytes (same D bit) in every answer until a FRAME's
+ *    ACK bit equals that D bit; the console takes a chunk once (D differs from the last it took), only from a
+ *    transaction that went through to the end, and ignores a repeat.
+ *  - checks: a version-3 FRAME carries at most 3 up-bytes and byte 7 = mdmc_check(cmd) (a damaged FRAME counts for
+ *    nothing: no volume, no audio, no bytes taken, no chunk acknowledged); a chunk of message bytes is followed
+ *    by one check byte, (sum of the chunk) ^ 0xA5, counted in header byte 4 (so 2..61): a damaged chunk isn't
+ *    taken, and comes again.
+ *  - HELLO starts both afresh at a message boundary: the adapter drops a half-received up-message and the rest
+ *    of a half-sent down-message, U = 0, D = 0; the console goes back to the start of the message it was sending,
+ *    U = 0, "last D taken" = 1. A version-3 adapter answers a version-3 HELLO with UPACK set (an older one:
+ *    clear), so the console knows whether to keep in step or work the old way. */
 
 /* adapter states (header byte 1, low nibble; high nibble: detail, e.g. the error code) */
 #define MDMC_ST_BOOT        0       /* starting up */

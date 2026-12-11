@@ -2,7 +2,9 @@
  * TSS Studios.
  *
  *  radio_sniff()  called by core 1's Neo-Pool loop while the bridge isn't linked: recognises the start of
- *                 MDMC's HELLO ("MDMC", 8 nibbles) by hand on the GPIO pins.
+ *                 MDMC's HELLO ("MDMC", 8 nibbles) by hand on the GPIO pins, or MSMC's (a Master System: "MSMC",
+ *                 32 bits on TH; at the first strobe nobody drives D0-D3, so they read 0xF).
+ *                 MSMC gets msmc_link.pio instead of mdmc_link.pio, and we never drive TH for it.
  *  radio_core1()  then runs the radio until the console has been quiet for MDMC_IDLE_MS: the PIO program
  *                 (mdmc_link.pio) and a DMA channel talk to the console, an interrupt on this core builds each
  *                 answer (radio_link.c), and in between this core decodes the MP3 (radio_dsp.c; Pico 2 W only).
@@ -20,8 +22,10 @@
 #include "radio_dsp.h"
 #endif
 #include "mdmc_link.pio.h"
+#include "msmc_link.pio.h"
 
 volatile bool radio_mode;
+static bool sms;                       /* this session is a Master System's (MSMC) */
 volatile uint32_t radio_sessions, radio_link_resets;
 
 static PIO lpio;
@@ -45,21 +49,44 @@ static bool wait_tr(bool high, uint32_t us)
     return true;
 }
 
+static inline bool th_high(void) { return gpio_get(RADIO_PIN_TH); }
+
 bool radio_sniff(void)
 {
     static const uint8_t want[8] = { 0x4, 0xD, 0x4, 0x4, 0x4, 0xD, 0x4, 0x3 };   /* "MDMC", high nibble first */
     if (tr_high()) return false;
+    busy_wait_us(2);                                   /* a real strobe stays low */
+    if (tr_high()) goto fail;
+    busy_wait_us(1);
+    if (bus() == 0x0F) {
+        /* a Master System: D0-D3 float high; its HELLO's bits come on TH (set before each strobe) */
+        uint32_t got = th_high() ? 1u : 0u;
+        if (!wait_tr(true, 5000)) goto fail;
+        for (int i = 1; i < 32; i++) {
+            if (!wait_tr(false, 5000)) goto fail;
+            busy_wait_us(2);
+            if (tr_high()) goto fail;
+            got = (got << 1) | (th_high() ? 1u : 0u);
+            if (!wait_tr(true, 5000)) goto fail;
+        }
+        if (got != 0x4D534D43u) goto fail;             /* "MSMC" */
+        sms = true;
+        return true;                                   /* the console will give up on this HELLO and send another */
+    }
     for (int i = 0; i < 8; i++) {
-        if (!wait_tr(false, 5000)) goto fail;
-        busy_wait_us(2);                               /* a real strobe stays low */
-        if (tr_high()) goto fail;
-        busy_wait_us(1);
+        if (i) {
+            if (!wait_tr(false, 5000)) goto fail;
+            busy_wait_us(2);
+            if (tr_high()) goto fail;
+            busy_wait_us(1);
+        }
         if (bus() != want[i]) goto fail;
         th_low(true);
         if (!wait_tr(true, 5000)) goto fail;
         th_low(false);
     }
-    return true;                                       /* the console will give up on this HELLO and send another */
+    sms = false;
+    return true;
 fail:
     th_low(false);
     wait_tr(true, 20000);
@@ -91,22 +118,33 @@ static void sm_restart(void)
     pio_sm_set_enabled(lpio, lsm, false);
     pio_sm_clear_fifos(lpio, lsm);
     pio_sm_restart(lpio, lsm);
-    pio_sm_set_pins_with_mask(lpio, lsm, 1u << RADIO_PIN_TH, 1u << RADIO_PIN_TH);
-    pio_sm_set_pindirs_with_mask(lpio, lsm, 1u << RADIO_PIN_TH, (1u << RADIO_PIN_TH) | (0xFu << RADIO_PIN_D0));
+    if (sms) pio_sm_set_pindirs_with_mask(lpio, lsm, 0, 0xFu << RADIO_PIN_D0);          /* TH stays the console's */
+    else {
+        pio_sm_set_pins_with_mask(lpio, lsm, 1u << RADIO_PIN_TH, 1u << RADIO_PIN_TH);
+        pio_sm_set_pindirs_with_mask(lpio, lsm, 1u << RADIO_PIN_TH, (1u << RADIO_PIN_TH) | (0xFu << RADIO_PIN_D0));
+    }
     pio_sm_exec(lpio, lsm, pio_encode_jmp(loff));
     pio_interrupt_clear(lpio, lsm);
     pio_sm_set_enabled(lpio, lsm, true);
 }
 
+static const pio_program_t *link_prog(void) { return sms ? &msmc_link_program : &mdmc_link_program; }
+
 static bool link_start(void)
 {
     for (int i = 0; i < 256; i++) swapnib[i] = (uint8_t)((i >> 4) | ((i & 15) << 4));
-    if (!pio_claim_free_sm_and_add_program_for_gpio_range(&mdmc_link_program, &lpio, &lsm, &loff, RADIO_PIN_D0, 6, true))
+    if (!pio_claim_free_sm_and_add_program_for_gpio_range(link_prog(), &lpio, &lsm, &loff, RADIO_PIN_D0, 6, true))
         return false;
     for (int i = 0; i < 4; i++) { gpio_set_pulls(RADIO_PIN_D0 + i, false, false); pio_gpio_init(lpio, RADIO_PIN_D0 + i); }
     gpio_set_dir(RADIO_PIN_TR, GPIO_IN);
-    pio_gpio_init(lpio, RADIO_PIN_TH);
-    pio_sm_config c = mdmc_link_config(loff, RADIO_PIN_D0, RADIO_PIN_TH);
+    pio_sm_config c;
+    if (sms) {                                         /* TH: a plain input, the console drives it */
+        gpio_init(RADIO_PIN_TH); gpio_set_dir(RADIO_PIN_TH, GPIO_IN); gpio_disable_pulls(RADIO_PIN_TH);
+        c = msmc_link_config(loff, RADIO_PIN_D0, RADIO_PIN_TH);
+    } else {
+        pio_gpio_init(lpio, RADIO_PIN_TH);
+        c = mdmc_link_config(loff, RADIO_PIN_D0, RADIO_PIN_TH);
+    }
     pio_sm_init(lpio, lsm, loff, &c);
     ldma = dma_claim_unused_channel(true);
     dma_channel_config dc = dma_channel_get_default_config((uint)ldma);
@@ -134,7 +172,7 @@ static void link_stop(void)
     dma_channel_abort((uint)ldma);
     dma_channel_unclaim((uint)ldma);
     pio_sm_set_enabled(lpio, lsm, false);
-    pio_remove_program_and_unclaim_sm(&mdmc_link_program, lpio, lsm, loff);
+    pio_remove_program_and_unclaim_sm(link_prog(), lpio, lsm, loff);
     /* the pins back to plain inputs, output value 0 (the Neo-Pool link drives a line low by making it an output) */
     for (uint p = RADIO_PIN_D0; p <= RADIO_PIN_TH; p++) {
         gpio_init(p);
@@ -168,7 +206,8 @@ static void link_watch(void)
     }
     const uint32_t count = dma_channel_hw_addr((uint)ldma)->transfer_count;
     if (count != last_dma_count) { last_dma_count = count; last_activity_us = now; }
-    const bool at_idle = pio_sm_get_pc(lpio, lsm) <= loff + 4 && pio_sm_get_rx_fifo_level(lpio, lsm) == 0;
+    /* waiting for a command's first strobe (mdmc_link: idle .. cmd_nibble's wait, msmc_link: idle .. cmd_bit's) */
+    const bool at_idle = pio_sm_get_pc(lpio, lsm) <= loff + (sms ? 5 : 4) && pio_sm_get_rx_fifo_level(lpio, lsm) == 0;
     if (at_idle) { last_activity_us = now; return; }    /* waiting for a command: nothing is stuck */
     if (now - last_activity_us > 150000) {
         const uint32_t save = save_and_disable_interrupts();
@@ -183,6 +222,7 @@ static void link_watch(void)
 void radio_core1(void (*idle)(void))
 {
     rlk_init();
+    rlk.sms = sms ? 1 : 0;                             /* (the HELLO says so too) */
     radio_state_from_core0();                          /* what core 0 knows: settings, Wi-Fi */
     /* the console is part-way through its HELLO, waiting for an answer that won't come: let it give up and go
        quiet (TR high for 20 ms) before the state machine starts, so it starts at the start of a command */

@@ -22,6 +22,9 @@ typedef struct {
     volatile uint8_t  pal;               /* the console said it runs at 50 Hz */
     volatile uint8_t  volume;            /* 0..16, from the console */
     volatile uint8_t  paused;
+    volatile uint8_t  insync;            /* the console keeps in step (MDMC_VERSION 3): chunks wait for its ack */
+    volatile uint32_t repeats, resends;  /* up-bytes seen twice (ignored), down chunks sent again */
+    volatile uint8_t  sms;               /* a Master System (MSMC): 4-bit samples at its rate, two a byte */
     volatile uint32_t commands, hellos, bad;   /* statistics */
     volatile uint32_t last_ms;           /* time of the last good command (rlk_command's now_ms) */
     volatile uint32_t audio_bytes;
@@ -41,7 +44,8 @@ bool rlk_down_text(uint8_t type, const uint8_t *pre, uint8_t npre, const char *s
 void rlk_down_clear(void);                           /* drop what hasn't gone yet (a new list replaces the old) */
 uint16_t rlk_down_room(void);
 
-/* the PCM ring (radio_dsp.c fills it; rlk_command empties it) */
+/* the PCM ring (radio_dsp.c fills it; rlk_command empties it): 8-bit samples for a Mega Drive, one 4-bit level
+   (0..15, msmc_levels.h) a byte for a Master System */
 #define PCM_RING 16384
 typedef struct { uint8_t b[PCM_RING]; volatile uint32_t w, r; } pcm_ring_t;
 extern pcm_ring_t pcm;
