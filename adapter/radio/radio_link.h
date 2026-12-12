@@ -4,7 +4,7 @@
  * builds; the emulator's virtual adapter (tools/emu/vradio.c) does the same, so both run this code.
  * Up-messages from the console are put back together here and queued for the network side (rlk_up_get);
  * the network side queues down-messages (rlk_down_put) and sets the state. Audio comes from the PCM ring
- * (radio_dsp.h), 8-bit unsigned at the console's line rate.
+ * (radio_dsp.h), 8-bit unsigned at the console's rate (rlk_hz()).
  *
  * Threads: rlk_command runs where the link is serviced (the Pico: an interrupt on core 1); rlk_up_get and
  * rlk_down_put on the network side (core 0). Each queue has one writer and one reader. */
@@ -15,7 +15,7 @@
 #include <stdbool.h>
 #include "mdmc_proto.h"
 
-#define RLK_OUT_MAX (MDMC_HDR_BYTES + MDMC_AUDIO_MAX + MDMC_MSG_MAX + 4)
+#define RLK_OUT_MAX (MDMC_HDR_BYTES + MDMC_AUDIO_MAX_HI + MDMC_MSG_MAX + 4)
 
 typedef struct {
     volatile uint8_t  state, detail;     /* MDMC_ST_*, set by the network side */
@@ -25,6 +25,7 @@ typedef struct {
     volatile uint8_t  insync;            /* the console keeps in step (MDMC_VERSION 3): chunks wait for its ack */
     volatile uint32_t repeats, resends;  /* up-bytes seen twice (ignored), down chunks sent again */
     volatile uint8_t  sms;               /* a Master System (MSMC): 4-bit samples at its rate, two a byte */
+    volatile uint8_t  rate;              /* MDMC_RATE_*: the Mega Drive's sound rate (its HELLO's byte 6) */
     volatile uint32_t commands, hellos, bad;   /* statistics */
     volatile uint32_t last_ms;           /* time of the last good command (rlk_command's now_ms) */
     volatile uint32_t audio_bytes;
@@ -33,6 +34,7 @@ typedef struct {
 extern rlk_t rlk;
 
 void rlk_init(void);
+float rlk_hz(void);                                  /* the console's sample rate now */
 /* a whole command (8 bytes) from the console: builds the stream (header, audio, messages, padding) in out,
    returns its length in bytes (a multiple of 4) */
 uint16_t rlk_command(const uint8_t cmd[8], uint8_t *out, uint32_t now_ms);

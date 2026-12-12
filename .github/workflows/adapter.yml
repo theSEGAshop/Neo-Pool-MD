@@ -1,8 +1,8 @@
-# Builds the link adapter's firmware (Raspberry Pi Pico 2 W) and the browser emulator (Genesis Plus GX with
+# Takes the link adapter's code and firmware from theSEGAshop/MD-Link (its only home), builds the browser emulator (Genesis Plus GX with
 # the link adapter built in, as WebAssembly) on every change to them, runs the adapter's tests, and puts the
 # browser page (adapter/web/neopool_link.html) on GitHub Pages with everything it loads next to it:
 #   npl_adapter.uf2           the firmware for the Pico 2 W, for "Make my adapter file" and "Update over Wi-Fi": the
-#                             build with the two-slot layout (adapter/pico/make_ab_uf2.py: partition table, firmware
+#                             build with the two-slot layout (MD-Link's pico/make_ab_uf2.py: partition table, firmware
 #                             in slot A, all "absolute" blocks)
 #   npl_adapter_picow.uf2     the same for the original Pico W
 #   npl_emu.js, npl_emu.wasm  the emulator, for "This browser"
@@ -19,6 +19,8 @@ on:
             'tests/fake_broker.mjs', 'tests/ota_check.c', 'tests/emu_wasm_test.mjs', 'tests/adapter_test.c', 'tests/sec_check.c',
             'tests/config_check.c', '.github/workflows/adapter.yml']
     tags: ['adapter-v*']
+  schedule:
+    - cron: '17 4 * * *'    # daily: the page picks up new firmware from MD-Link
   workflow_dispatch:
 
 permissions:
@@ -40,33 +42,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # GitHub's package mirror sometimes stalls for half an hour or more: give each try 6 minutes, three tries
-      - name: Tools
-        timeout-minutes: 20
+      # The adapter's code and firmware live in theSEGAshop/MD-Link: copy them in where this repository's
+      # builds and tests expect them (adapter/, never committed here; .gitignore lists them)
+      - name: MD-Link (the adapter's code and firmware)
         run: |
-          for try in 1 2 3; do
-            if timeout 360 sh -c 'sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update && \
-                sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y gcc-arm-none-eabi libnewlib-arm-none-eabi \
-                  libstdc++-arm-none-eabi-newlib cmake ninja-build python3 build-essential libusb-1.0-0-dev pkg-config'; then exit 0; fi
-            echo "the package download stalled or failed (try $try): again"; sleep 10
-          done
-          exit 1
-
-      - name: Pico SDK
-        run: |
-          git clone --depth 1 --branch 2.1.1 https://github.com/raspberrypi/pico-sdk.git "$HOME/pico-sdk"
-          git -C "$HOME/pico-sdk" submodule update --init --depth 1
-
-      - name: Build the firmware (Pico 2 W and Pico W)
-        run: |
-          export PICO_SDK_PATH="$HOME/pico-sdk"
-          grep -rhn "define CYW43_AUTH_" "$PICO_SDK_PATH/lib/cyw43-driver/src" || true   # WPA3 modes in this SDK's driver
-          cmake -S adapter/pico -B build -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DNPL_FW_BUILD="${GITHUB_SHA::7}"
-          cmake --build build
-          cmake -S adapter/pico -B build-picow -G Ninja -DPICO_BOARD=pico_w -DCMAKE_BUILD_TYPE=Release -DNPL_FW_BUILD="${GITHUB_SHA::7}"
-          cmake --build build-picow
-          cp build/npl_adapter_ab.uf2 npl_adapter.uf2          # the Pico 2 W's: with the two-slot layout
-          cp build-picow/npl_adapter.uf2 npl_adapter_picow.uf2
+          git clone --depth 1 https://github.com/theSEGAshop/MD-Link "$RUNNER_TEMP/md-link"
+          sh "$RUNNER_TEMP/md-link/tools/install.sh" adapter
+          cp adapter/firmware/npl_adapter.uf2 adapter/firmware/npl_adapter_picow.uf2 .   # built by MD-Link's workflow
           ls -l npl_adapter.uf2 npl_adapter_picow.uf2
 
       # The firmware has NO Wi-Fi settings or adapter key in it (the page adds them, in the browser): fail the job
@@ -160,6 +142,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
+      # The adapter's code and firmware live in theSEGAshop/MD-Link: copy them in where this repository's
+      # builds and tests expect them (adapter/, never committed here; .gitignore lists them)
+      - name: MD-Link (the adapter's code and firmware)
+        run: |
+          git clone --depth 1 https://github.com/theSEGAshop/MD-Link "$RUNNER_TEMP/md-link"
+          sh "$RUNNER_TEMP/md-link/tools/install.sh" adapter
 
       - uses: mymindstorm/setup-emsdk@v14
         with:

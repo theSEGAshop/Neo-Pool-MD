@@ -24,10 +24,15 @@ bool radio_sniff(void);                  /* call while the Neo-Pool bridge isn't
 void radio_core1(void (*idle)(void));    /* runs the radio until the console has been quiet for MDMC_IDLE_MS;
                                             idle() is called every pass (the Neo-Pool side's housekeeping) */
 
+/* Neo-Pool SMS (NPSM): the Master System's game link, found by the same sniff (radio_sniff_game set) */
+extern volatile bool radio_sniff_game;
+void npsm_core1(void (*idle)(void), bool (*relay_send)(void *, const uint8_t *, uint16_t), bool relay_up, volatile uint8_t *led);
+
 /* core 0 (radio_net.c) */
 typedef enum { RNET_NOCFG, RNET_WIFI_DOWN, RNET_WIFI_UP } rnet_wifi_t;
 void radio_net_wifi(rnet_wifi_t w, const char *ssid, const char *ip, const char *fw);   /* keep it told */
 void radio_net_poll(uint32_t now_ms);    /* every pass of core 0's loop */
+bool radio_wifi_up(void);                /* core 0 has the Wi-Fi (radio_net.c) */
 void radio_state_from_core0(void);       /* sets rlk.state from what radio_net_wifi said (core 1 calls it) */
 
 #endif

@@ -125,6 +125,43 @@
 #define MDMC_DN_UUID        'u'     /* index uuid text */
 #define MDMC_DN_INFO        'W'     /* text: "SSID|IP|FIRMWARE" */
 
+/* ---- the sound rate (ROM 17 / firmware 16 on) ----
+ * HELLO byte 6: the rate the console wants (MDMC_RATE_*). 0 (all older ROMs send 0) = one sample a scanline, as
+ * before. Higher rates are played by a Z80 program on the console, timed by the YM2612's timer A, which counts
+ * the YM2612's own sample clock (53,267 Hz NTSC, 52,781 Hz PAL): a sample every 3, 2.5 (2 and 3 in turn) or 2
+ * of its ticks. That clock also caps the DAC: it can't change faster than once a tick, and the Z80 and the link
+ * can't keep up with every tick, so 2 ticks (26.6 kHz) is the most.
+ * An adapter that knows about rates answers a HELLO with byte 6 != 0 with a message MDMC_DN_RATE [rate it will
+ * use]; the console asks for no audio until it has that answer (an older adapter never sends it: the console
+ * stays at rate 0). While the rate isn't 0, FRAME byte 1 is the audio bytes wanted / 4 (up to
+ * MDMC_AUDIO_MAX_HI), not / 2. */
+#define MDMC_RATE_LINE      0       /* a sample a scanline: 15,700 Hz NTSC, 15,557 Hz PAL (68000, H-Int) */
+#define MDMC_RATE_17K       1       /* every 3 ticks:   17,756 Hz NTSC, 17,594 Hz PAL (Z80) */
+#define MDMC_RATE_21K       2       /* every 2.5 ticks: 21,307 Hz NTSC, 21,112 Hz PAL (Z80) */
+#define MDMC_RATE_26K       3       /* every 2 ticks:   26,634 Hz NTSC, 26,391 Hz PAL (Z80): the most */
+#define MDMC_RATES          4
+#define MDMC_FM_HZ_NTSC     53267.04f   /* 53.693175 MHz / 7 / 144 */
+#define MDMC_FM_HZ_PAL      52781.17f   /* 53.203424 MHz / 7 / 144 */
+#define MDMC_AUDIO_MAX_HI   640
+#define MDMC_DN_RATE        'A'     /* rate: the adapter now sends audio at this rate (answer to the HELLO) */
+
+/* ---- RSS feeds (ROM 17 / firmware 16 on) ----
+ * The same list pages as the stations (MDMC_UP_QUERY, MDMC_DN_LIST, MDMC_DN_ENTRY). An entry's byte 1 (kbps/8 for
+ * a station) is MDMC_RSS_OPENS for an entry that opens another list (a category or a feed), 0 for a headline;
+ * bytes 2-3 are spaces. A category's text is "NAME|key" (the key goes back as the arg of MDMC_LIST_RSS_FEEDS). */
+#define MDMC_LIST_RSS_CATS   16     /* arg: the source (MDMC_RSS_SRC_*, one digit): its categories or feeds */
+#define MDMC_LIST_RSS_FEEDS  17     /* arg: a category's key: its feeds */
+#define MDMC_LIST_RSS_ITEMS  18     /* arg "#n": open entry n of the list shown last (a feed); "" the feed open now */
+#define MDMC_LIST_RSS_SEARCH 19     /* arg: the source digit, then the words */
+#define MDMC_RSS_OPENS       1
+#define MDMC_RSS_SRC_FEEDSPOT 0     /* rss.feedspot.com: feeds by topic */
+#define MDMC_RSS_SRC_GOOGLE   1     /* Google News: topics, and headline search */
+#define MDMC_RSS_SRC_BBC      2     /* BBC News and Sport feeds */
+#define MDMC_RSS_SOURCES      3
+#define MDMC_UP_RSSDESC     'D'     /* index: the summary of headline `index` of the list shown last */
+#define MDMC_DN_RSSDESC     'd'     /* index text: a headline's summary */
+#define MDMC_DN_RSSFEED     'F'     /* text: the name of the feed the headlines came from */
+
 /* list kinds */
 #define MDMC_LIST_TOP       0       /* most listened stations */
 #define MDMC_LIST_TAGS      1       /* genres */

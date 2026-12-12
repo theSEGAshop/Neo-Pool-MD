@@ -44,3 +44,16 @@ adapter/pico/build/
 !adapter/web/npl_adapter.uf2
 !adapter/web/npl_adapter_picow.uf2
 __pycache__/
+
+# The link adapter's code lives in theSEGAshop/MD-Link: builds copy it into adapter/ (MD-Link's tools/install.sh)
+adapter/bridge.[ch]
+adapter/chan.[ch]
+adapter/npl_sec.[ch]
+adapter/npl_ota.[ch]
+adapter/npsm.[ch]
+adapter/npsm_proto.h
+adapter/link/
+adapter/pico/
+adapter/radio/
+adapter/wiring/
+adapter/firmware/

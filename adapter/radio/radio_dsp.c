@@ -136,7 +136,9 @@ void dsp_poll(bool pal)
        PAL, 3420 clocks a line). Kept fixed: firmware 02-10 "measured" it from what the console took, but that
        comes in lumps, so the rate (and the pitch) wandered by up to 1% every few seconds - a vibrato. */
     /* a Master System (MSMC) plays a sample every other line: its own rate (mdmc_proto.h) */
-    const float out_hzf = rlk.sms ? (pal ? MSMC_HZ_PAL : MSMC_HZ_NTSC) : pal ? 15556.5f : 15699.8f;
+    /* ROM 17 on: or a Z80 at 17.8, 21.3 or 26.6 kHz, timed by the YM2612 (rlk.rate, mdmc_proto.h) */
+    (void)pal;
+    const float out_hzf = rlk_hz();
     const uint32_t out_hz = (uint32_t)(out_hzf + 0.5f);
     dsp.out_hz = out_hz;
     for (int guard = 0; guard < 4; guard++) {

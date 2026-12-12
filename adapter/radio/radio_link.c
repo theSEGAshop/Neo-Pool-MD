@@ -41,6 +41,18 @@ static void dn_commit(uint32_t n)
     dn_r = r;
 }
 
+static uint8_t rate_answer;              /* a HELLO asked for a rate: answer MDMC_DN_RATE */
+
+/* puts [2, MDMC_DN_RATE, rate] just before dn_r (at a message boundary: the HELLO code makes sure), so it goes
+   next, before whatever was queued. dn_r only moves here and in the link interrupt (this runs in it). */
+static void dn_insert_rate(uint8_t r)
+{
+    if (DNB - (dn_w - dn_r) < 4) return;   /* (full: the console times out and stays at rate 0) */
+    uint32_t p = dn_r - 3;
+    dn[p % DNB] = 2; dn[(p + 1) % DNB] = MDMC_DN_RATE; dn[(p + 2) % DNB] = r;
+    dn_r = p;
+}
+
 #if defined(__arm__)
 #define BARRIER() __asm volatile ("dmb" ::: "memory")
 #else
@@ -48,6 +60,19 @@ static void dn_commit(uint32_t n)
 #endif
 
 void pcm_clear(void) { pcm.r = pcm.w; }
+
+/* the console's sample rate: a scanline's worth (rate 0), or a number of the YM2612's ticks (mdmc_proto.h) */
+float rlk_hz(void)
+{
+    if (rlk.sms) return rlk.pal ? MSMC_HZ_PAL : MSMC_HZ_NTSC;
+    const float fm = rlk.pal ? MDMC_FM_HZ_PAL : MDMC_FM_HZ_NTSC;
+    switch (rlk.rate) {
+    case MDMC_RATE_17K: return fm / 3.0f;
+    case MDMC_RATE_21K: return fm / 2.5f;
+    case MDMC_RATE_26K: return fm / 2.0f;
+    default: return rlk.pal ? 15556.5f : 15699.8f;
+    }
+}
 
 void rlk_init(void)
 {
@@ -126,6 +151,11 @@ uint16_t RLK_FAST(rlk_command)(const uint8_t cmd[8], uint8_t *out, uint32_t now_
         rlk.pal = (cmd[5] & MDMC_F_PAL) ? 1 : 0;
         rlk.sms = (cmd[1] == 'S' || (cmd[5] & MDMC_F_SMS)) ? 1 : 0;
         rlk.last_ms = now_ms;
+        {   /* the sound rate (byte 6; older consoles send 0): a change empties the PCM ring, which holds the old one */
+            const uint8_t r = (!rlk.sms && cmd[4] >= 3 && cmd[6] < MDMC_RATES) ? cmd[6] : MDMC_RATE_LINE;
+            if (r != rlk.rate) { rlk.rate = r; pcm.r = pcm.w; }
+            rate_answer = r ? 1 : 0;           /* answered below, once the queue is at a message boundary */
+        }
         /* a fresh start for both streams, each at a message boundary (the console does the same) */
         rlk.insync = cmd[4] >= 3;
         {   /* up: keep the whole messages that came in, drop a half one */
@@ -140,6 +170,11 @@ uint16_t RLK_FAST(rlk_command)(const uint8_t cmd[8], uint8_t *out, uint32_t now_
         up_exp = 0;
         dn_pend = 0; dn_bit = 0;
         if (dn_left) { dn_r += dn_left; dn_left = 0; }            /* the rest of a half-sent message goes */
+        if (rate_answer) {                     /* MDMC_DN_RATE first, ahead of anything queued (the console waits for it) */
+            rate_answer = 0;
+            if (dn_clear_req) { if ((int32_t)(dn_clear_to - dn_r) > 0) dn_r = dn_clear_to; dn_clear_req = 0; }   /* (a clear can't drop it) */
+            dn_insert_rate(rlk.rate);
+        }
     } else if (cmd[0] == MDMC_CMD_FRAME && rlk.insync && (cmd[7] != mdmc_check(cmd) || (cmd[3] & 7) > 3)) {
         rlk.bad++;                             /* damaged on the way: nothing in it counts; it comes again */
     } else if (cmd[0] == MDMC_CMD_FRAME) {
@@ -167,8 +202,8 @@ uint16_t RLK_FAST(rlk_command)(const uint8_t cmd[8], uint8_t *out, uint32_t now_
             }
         }
         /* audio */
-        uint16_t want = (uint16_t)(cmd[1] * 2);
-        if (want > MDMC_AUDIO_MAX) want = MDMC_AUDIO_MAX;
+        uint16_t want = (uint16_t)(rlk.rate && !rlk.sms ? cmd[1] * 4 : cmd[1] * 2);
+        if (want > (rlk.rate && !rlk.sms ? MDMC_AUDIO_MAX_HI : MDMC_AUDIO_MAX)) want = rlk.rate && !rlk.sms ? MDMC_AUDIO_MAX_HI : MDMC_AUDIO_MAX;
         if (rlk.state == MDMC_ST_PLAY && !rlk.paused && rlk.sms) {
             /* Master System: two 4-bit samples a byte, the first in the high nibble */
             uint32_t have = pcm_fill() / 2;

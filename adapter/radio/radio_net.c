@@ -15,6 +15,7 @@
 #include "radio_link.h"
 #include "http_parse.h"
 #include "rb_json.h"
+#include "rss_net.h"
 #if MDMC_HAS_RADIO
 #include "radio_dsp.h"
 #endif
@@ -39,6 +40,8 @@ void radio_net_wifi(rnet_wifi_t w, const char *ssid, const char *ip, const char 
     if (ip) { strncpy(w_ip, ip, sizeof w_ip - 1); }
     if (fw) { strncpy(w_fw, fw, sizeof w_fw - 1); }
 }
+
+bool radio_wifi_up(void) { return wifi_st == RNET_WIFI_UP; }
 
 void radio_state_from_core0(void)
 {
@@ -585,7 +588,11 @@ void radio_net_poll(uint32_t now)
     while ((n = rlk_up_get(&type, p)) >= 0) {
         p[n] = 0;
         switch (type) {
+        case MDMC_UP_RSSDESC:
+            if (n >= 1) rss_desc(p[0]);
+            break;
         case MDMC_UP_QUERY:
+            if (n >= 2 && p[0] >= MDMC_LIST_RSS_CATS) { rss_query(p[0], p[1], (const char *)&p[2], wifi_st == RNET_WIFI_UP); break; }
             if (n >= 2) { if (wifi_st == RNET_WIFI_UP) query(p[0], p[1], (const char *)&p[2]); else { list_n = 0; q_kind = p[0]; q_page = p[1]; send_list(); } }
             break;
         case MDMC_UP_PLAY:
@@ -627,5 +634,6 @@ void radio_net_poll(uint32_t now)
     if (wifi_st != RNET_WIFI_UP && ss != SS_IDLE) { stream_stop(); radio_state_from_core0(); }
     dir_poll(now);
     stream_poll(now);
+    rss_poll(now);
 #endif
 }

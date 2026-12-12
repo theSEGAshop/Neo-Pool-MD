@@ -707,6 +707,13 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-12 - the link adapter moved to MD-Link
+- The adapter's code and firmware now live in https://github.com/theSEGAshop/MD-Link, shared with Neo-Pool SMS,
+  MDMC and MSMC: the one place to change the adapter. adapter/ keeps this game's link page (web/) and
+  browser version (emu/); the workflow copies MD-Link in when it builds (adapter/README.md), and runs daily
+  so the page picks up new firmware. The page now serves MD-Link's firmware: radio (MDMC, MSMC), RSS feeds
+  and Neo-Pool SMS online play are in it, so one adapter file works for every game.
+
 2026-12-05 - V1.1.0
 - Trance rewritten from scratch: seven new songs, each with its own key, tempo, instruments and riffs (the
   old ones were one song in different keys). BREAK OF DAWN, RUN THE RACK, PEARLY GATES, SNAKE CHARMER and

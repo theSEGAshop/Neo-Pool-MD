@@ -18,6 +18,9 @@
 #include "hardware/sync.h"
 #include "radio_pico.h"
 #include "radio_link.h"
+#include "../npsm.h"
+extern void (*bridge_tap_in)(const uint8_t *f, uint16_t n);   /* bridge.c (its header clashes with our link_start) */
+extern void (*bridge_tap_up)(bool up);
 #if MDMC_HAS_RADIO
 #include "radio_dsp.h"
 #endif
@@ -26,6 +29,8 @@
 
 volatile bool radio_mode;
 static bool sms;                       /* this session is a Master System's (MSMC) */
+volatile bool radio_sniff_game;        /* the last sniff found Neo-Pool SMS (NPSM), not MSMC */
+static uint16_t (*handler)(const uint8_t cmd[8], uint8_t *out, uint32_t now_ms);   /* rlk_command or npsm_command */
 volatile uint32_t radio_sessions, radio_link_resets;
 
 static PIO lpio;
@@ -69,7 +74,8 @@ bool radio_sniff(void)
             got = (got << 1) | (th_high() ? 1u : 0u);
             if (!wait_tr(true, 5000)) goto fail;
         }
-        if (got != 0x4D534D43u) goto fail;             /* "MSMC" */
+        if (got != 0x4D534D43u && got != 0x4E50534Du) goto fail;   /* "MSMC", or "NPSM": Neo-Pool SMS's game link */
+        radio_sniff_game = got == 0x4E50534Du;
         sms = true;
         return true;                                   /* the console will give up on this HELLO and send another */
     }
@@ -85,7 +91,7 @@ bool radio_sniff(void)
         if (!wait_tr(true, 5000)) goto fail;
         th_low(false);
     }
-    sms = false;
+    sms = false; radio_sniff_game = false;
     return true;
 fail:
     th_low(false);
@@ -101,7 +107,7 @@ static void __not_in_flash_func(link_irq)(void)
     const uint32_t w0 = pio_sm_get(lpio, lsm), w1 = pio_sm_get(lpio, lsm);
     const uint8_t cmd[8] = { (uint8_t)(w0 >> 24), (uint8_t)(w0 >> 16), (uint8_t)(w0 >> 8), (uint8_t)w0,
                              (uint8_t)(w1 >> 24), (uint8_t)(w1 >> 16), (uint8_t)(w1 >> 8), (uint8_t)w1 };
-    const uint16_t n = rlk_command(cmd, outb, to_ms_since_boot(get_absolute_time()));
+    const uint16_t n = handler(cmd, outb, to_ms_since_boot(get_absolute_time()));
     const uint16_t nw = (uint16_t)(n / 4);
     for (uint16_t i = 0; i < nw; i++) {
         const uint8_t *b = &outb[i * 4];
@@ -221,6 +227,7 @@ static void link_watch(void)
 
 void radio_core1(void (*idle)(void))
 {
+    handler = rlk_command;
     rlk_init();
     rlk.sms = sms ? 1 : 0;                             /* (the HELLO says so too) */
     radio_state_from_core0();                          /* what core 0 knows: settings, Wi-Fi */
@@ -251,5 +258,44 @@ void radio_core1(void (*idle)(void))
         tight_loop_contents();
     }
     radio_mode = false;
+    link_stop();
+}
+
+/* ---------------------------------------------------------------- Neo-Pool SMS's game link (npsm.c) */
+static void tap_in(const uint8_t *f, uint16_t n) { npsm_relay_in(f, n); }
+static void tap_up(bool up) { npsm_relay_up(up); }
+
+void npsm_core1(void (*idle)(void), bool (*relay_send)(void *, const uint8_t *, uint16_t), bool relay_up, volatile uint8_t *led)
+{
+    handler = npsm_command;
+    npsm_init(relay_send, 0);
+    npsm_relay_up(relay_up);
+    npsm.wifi = relay_up || radio_wifi_up();
+    bridge_tap_in = tap_in; bridge_tap_up = tap_up;
+    for (uint32_t t0 = time_us_32(), hi = time_us_32(); time_us_32() - t0 < 1000000;) {   /* as radio_core1 */
+        if (!gpio_get(RADIO_PIN_TR)) hi = time_us_32();
+        else if (time_us_32() - hi > 20000) break;
+    }
+    if (!link_start()) { bridge_tap_in = 0; bridge_tap_up = 0; return; }
+    tr_low_us = time_us_32(); resynced = false;
+    radio_sessions++;
+    npsm.last_ms = to_ms_since_boot(get_absolute_time());
+    uint64_t next = time_us_64();
+    for (;;) {
+        link_watch();
+        if (idle) idle();
+        npsm_service();
+        if (time_us_64() >= next) {
+            next += 16667;
+            /* the Wi-Fi as core 0 has it, not only "in a room": the game says "Wi-Fi OK: pair on the page" before pairing */
+            npsm.wifi = npsm.relay_up || radio_wifi_up();
+            npsm_frame(to_ms_since_boot(get_absolute_time()));
+            if (led) *led = npsm_status();
+        }
+        const uint32_t last = npsm.last_ms;
+        if (to_ms_since_boot(get_absolute_time()) - last > NPSM_IDLE_MS) break;   /* the console has gone */
+        tight_loop_contents();
+    }
+    bridge_tap_in = 0; bridge_tap_up = 0;
     link_stop();
 }
