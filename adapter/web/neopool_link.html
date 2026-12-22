@@ -60,6 +60,14 @@ button:disabled { opacity: .45; cursor: default; }
 .otabar span { display: block; height: 100%; width: 0; background: var(--chalk); transition: width .2s; }
 details { margin-top: 12px; font-size: 14px; color: var(--ivory-dim); } summary { cursor: pointer; }
 
+/* the saved adapters */
+.adlist { display: grid; gap: 6px; margin-top: 4px; }
+button.adrow { display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: left; padding: 9px 12px; border-radius: 10px; font: 16px var(--body);
+  letter-spacing: 0; color: var(--ivory); background: rgba(0,0,0,.22); box-shadow: inset 0 0 0 1px rgba(242,236,221,.2); }
+button.adrow.on { background: rgba(0,0,0,.42); box-shadow: inset 0 0 0 2px var(--one); }
+.adrow .dot { flex: none; } .adtext { display: grid; min-width: 0; overflow-wrap: anywhere; } .adtext b { font: 600 17px var(--head); }
+.adid { font-size: 13px; color: var(--ivory-dim); } .adedit .actions { margin-top: 8px; } .adedit button.small { padding: 6px 12px; font-size: 14px; }
+
 /* the table: players are balls on the felt */
 .table { position: relative; min-height: 420px; border-radius: 16px; padding: 20px 22px 26px;
   background: radial-gradient(ellipse at 50% 45%, #1A6B4D 0%, var(--felt-lit) 45%, #0F4532 100%);
@@ -167,7 +175,9 @@ footer a { color: var(--chalk); }
       </div>
       <div id="mdSetup">
       <p class="quiet">Set up your Pico once. Your Wi-Fi password goes into the adapter's file only: it is not stored here or sent anywhere.</p>
-      <label for="fBoard">Your Pico</label>
+      <label>Your adapters: choose the one you're working with</label>
+      <div id="adapters"></div>
+      <label for="fBoard">Which Pico it is</label>
       <select id="fBoard"></select>
       <label for="fSsid">Wi-Fi name</label>
       <input id="fSsid" maxlength="32" autocomplete="off">
@@ -201,6 +211,7 @@ footer a { color: var(--chalk); }
         <summary>More settings</summary>
         <label for="fAid">Adapter code: the adapter's ID and its secret key. To use this adapter from another computer, copy this code into the same box there. Keep it to yourself.</label>
         <div class="row"><input id="fAid" maxlength="41" spellcheck="false" autocomplete="off"><button class="plain narrow" id="bNewAid" type="button">New</button></div>
+        <p class="quiet">A code pasted here is added to your adapters above.</p>
         <label for="fWsec">Wi-Fi security</label>
         <select id="fWsec"></select>
         <label for="fCountry">Wi-Fi country (sets the channels the adapter may use; "Other" if yours isn't listed)</label>
@@ -595,6 +606,7 @@ var NPL = (function () {
     this.o = o; this.WS = o.WebSocket; this.now = o.now || Date.now;
     this.uid = o.uid; this.name = o.name || "PLAYER"; this.aid = o.aid; this.kind = o.kind === "web" ? "web" : "md";
     this.akey = o.akey || null; this.ident = o.ident || null;
+    this.watch = o.watch || []; this.seen = {};      // the browser's other saved adapters: id -> "online" / "offline"
     this.pins = o.pins || { get: function () { return null; }, set: function () {} };
     this.players = new Map();      // uid -> { name, aid, busy, seen }
     this.invitesIn = new Map();    // uid -> { name, aid, room, c, bad }
@@ -622,6 +634,7 @@ var NPL = (function () {
       m.subscribe(self.t("inbox/" + self.uid));
       if (self.aid) ["status", "room", "ack"].forEach(function (k) { m.subscribe(self.t("adapter/" + self.aid + "/" + k)); });
       if (self.peer && self.peer.aid) m.subscribe(self.t("adapter/" + self.peer.aid + "/status"));
+      self.watch.forEach(function (id) { if (id !== self.aid) m.subscribe(self.t("adapter/" + id + "/status")); });
       self.announce();
       self.onchange();
     };
@@ -728,6 +741,7 @@ var NPL = (function () {
       this.onchange();
     } else if (parts[2] === "adapter" && parts.length === 5) {
       var who = parts[3], what = parts[4];
+      if (what === "status") this.seen[who] = text === "1" ? "online" : text === "0" ? "offline" : "unknown";
       if (who === this.aid && what === "status") this.adapter = text === "1" ? "online" : text === "0" ? "offline" : "unknown";
       else if (this.peer && who === this.peer.aid && what === "status") this.peerAdapter = text === "1" ? "online" : text === "0" ? "offline" : "unknown";
       else if (who === this.aid && what === "room") {       /* our own control message, read back (after a reload) */
@@ -815,7 +829,7 @@ var NPL = (function () {
     this.onchange();
   };
   Lobby.prototype.unpair = function () {
-    if (this.peer && this.peer.aid) this.m.unsubscribe(this.t("adapter/" + this.peer.aid + "/status"));
+    if (this.peer && this.peer.aid && this.watch.indexOf(this.peer.aid) < 0) this.m.unsubscribe(this.t("adapter/" + this.peer.aid + "/status"));
     this.peer = null; this.peerAdapter = "unknown"; this.sec.keyChanged = false; this.claim = null;
     this.setRoom("", null);
   };
@@ -1256,6 +1270,118 @@ var NPL = (function () {
 if (typeof module !== "undefined") module.exports = NPL;
 </script>
 
+<script id="book">
+/* The saved adapters: every adapter this browser knows, with a name of your own. The same script and the same list
+ * (npl.adapters; each key stays in npl.akey.<id>) in every MD-Link page: Neo-Pool MD Link, Neo-Pool MS Link and
+ * MD Hold'em are one site, so an adapter saved in one is in the others. Keep the copies the same.
+ * o: { store, page (this page's name), root (where the list goes), skip (the browser's own adapter), current() (id),
+ *      boards, pick(id) (switch to it: returns "" or why not), add() (make a new one: "" or why not), code(id), note(text, err) } */
+var AdapterBook = function (o) {
+  "use strict";
+  var ID = /^[0-9a-f]{8}$/, seen = {}, drawn = "";
+  function read() {
+    var l = null; try { l = JSON.parse(o.store.get("adapters", "null")); } catch (e) {}
+    return Array.isArray(l) ? l.filter(function (a) { return a && ID.test(a.id); }) : null;
+  }
+  function write(l) { o.store.set("adapters", JSON.stringify(l)); }
+  function find(l, id) { return l.filter(function (a) { return a.id === id; })[0]; }
+  function freeName(l) { for (var n = 1; ; n++) if (!l.some(function (a) { return a.name === "Adapter " + n; })) return "Adapter " + n; }
+  function ensure(id) {                                 /* in the list, or added to it */
+    var l = read() || [], a = find(l, id);
+    if (!a) { a = { id: id, name: freeName(l) }; l.push(a); write(l); }
+    return a;
+  }
+  function patch(id, p) {
+    ensure(id); var l = read(), a = find(l, id);
+    for (var k in p) a[k] = p[k];
+    write(l); draw();
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function btn(text, fn) { var b = el("button", "plain small", text); b.type = "button"; b.onclick = fn; return b; }
+
+  /* the first time: the adapters used in this browser before there was a list (their keys were always kept) */
+  if (!read()) {
+    write([]); ensure(o.current());
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var m = /^npl\.akey\.([0-9a-f]{8})$/.exec(localStorage.key(i));
+        if (m && m[1] !== o.skip) ensure(m[1]);
+      }
+    } catch (e) {}
+  }
+  ensure(o.current());
+
+  var list = el("div", "adlist"), edit = el("div", "adedit"), label = el("label", "", "Name for the selected adapter (only you see it)"), name = el("input");
+  name.id = "fAdName"; name.maxLength = 24; name.autocomplete = "off"; label.htmlFor = name.id;
+  list.setAttribute("role", "group"); list.setAttribute("aria-label", "Your adapters");
+  name.onchange = function () {
+    var v = name.value.trim(), id = o.current();
+    if (v) patch(id, { name: v }); else name.value = ensure(id).name;
+  };
+  var acts = el("div", "actions");
+  acts.appendChild(btn("Add an adapter", function () {
+    var why = o.add(); if (why) { o.note(why, true); return; }
+    o.note("New adapter added. Give it a name, then make its file and put it on that Pico.");
+    name.focus(); name.select();
+  }));
+  acts.appendChild(btn("Copy its code", function () {
+    var id = o.current(), nm = ensure(id).name, fail = function () { o.note("Couldn't copy it: the code is under More settings, to copy by hand.", true); };
+    if (!navigator.clipboard) { fail(); return; }
+    navigator.clipboard.writeText(o.code(id)).then(function () { o.note("Copied the code for " + nm + ". Paste it under More settings on the other computer or browser. Keep it to yourself."); }, fail);
+  }));
+  acts.appendChild(btn("Remove", function () {
+    var l = read(), id = o.current(), a = find(l, id), next = l.filter(function (x) { return x.id !== id; })[0];
+    if (!next) { o.note("That's your only adapter: add another one first.", true); return; }
+    if (!window.confirm("Remove " + a.name + " (" + id + ") from this browser?\n\nIts key goes too, so this page can't pair or update that Pico until you make a new file for it or paste its code back in.")) return;
+    var why = o.pick(next.id); if (why) { o.note(why, true); return; }
+    write(read().filter(function (x) { return x.id !== id; }));
+    try { localStorage.removeItem("npl.akey." + id); localStorage.removeItem("npl.peer." + id); } catch (e) {}
+    draw(); o.note("Removed " + a.name + ".");
+  }));
+  edit.appendChild(label); edit.appendChild(name); edit.appendChild(acts);
+  o.root.appendChild(list); o.root.appendChild(edit);
+
+  function when(t) { try { return new Date(t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
+  function draw() {
+    var l = read() || [], cur = o.current(), key = JSON.stringify([l, cur, l.map(function (a) { return seen[a.id]; })]);
+    if (key === drawn) return;
+    drawn = key;
+    var had = list.contains(document.activeElement) ? document.activeElement.dataset.id : "";
+    list.textContent = "";
+    l.forEach(function (a) {
+      var on = a.id === cur, st = seen[a.id] || "unknown", b = el("button", "adrow" + (on ? " on" : "")), f = a.file;
+      b.type = "button"; b.dataset.id = a.id; b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.appendChild(el("span", "dot" + (st === "online" ? " on" : st === "offline" ? " off" : "")));
+      var t = el("span", "adtext");
+      t.appendChild(el("b", "", a.name));
+      t.appendChild(el("span", "adid", a.id + " \u00b7 " + (st === "online" ? "online" : st === "offline" ? "offline" : "not seen yet") +
+                                       (a.board && o.boards[a.board] ? " \u00b7 " + o.boards[a.board].name : "")));
+      if (f) t.appendChild(el("span", "adid", (f.air ? "Updated over Wi-Fi: " : "Last file made: ") + f.page + (f.build ? ", build " + f.build : "") +
+                                              (f.ssid ? ", Wi-Fi \u201c" + f.ssid + "\u201d" : "") + ", " + when(f.at)));
+      b.appendChild(t);
+      b.onclick = function () {
+        if (a.id === o.current()) return;
+        var why = o.pick(a.id);
+        o.note(why || "Now using " + a.name + " (" + a.id + ").", !!why);
+      };
+      list.appendChild(b);
+      if (had === a.id) b.focus();
+    });
+    if (document.activeElement !== name || name.dataset.id !== cur) { name.value = ensure(cur).name; name.dataset.id = cur; }
+  }
+  window.addEventListener("storage", function (e) { if (e.key === "npl.adapters") draw(); });   /* changed in another tab */
+  draw();
+  return {
+    ids: function () { return (read() || []).map(function (a) { return a.id; }); },
+    get: function (id) { return find(read() || [], id) || {}; },
+    use: function (id) { ensure(id); draw(); },         /* the page has switched to this one */
+    patch: patch,
+    file: function (id, f) { var p = { file: { page: o.page, build: f.build || "", ssid: f.ssid || "", at: Date.now() } }; if (f.air) { p.file.air = 1; p.file.ssid = (this.get(id).file || {}).ssid || ""; } if (f.board) p.board = f.board; patch(id, p); },
+    seen: function (s) { seen = s || {}; draw(); }      /* id -> "online" / "offline" (the adapters' own status messages) */
+  };
+};
+</script>
+
 <script id="ui">
 (function () {
   "use strict";
@@ -1294,7 +1420,20 @@ if (typeof module !== "undefined") module.exports = NPL;
   function showBoard() { $("fBoard").value = board; $("driveName").textContent = NPL.BOARDS[board].drive; $("fwName").textContent = NPL.BOARDS[board].fw;
                          $("otaBox").hidden = board !== "pico2w"; }
   showBoard();
-  $("fBoard").onchange = function () { board = $("fBoard").value; store.set("board", board); showBoard(); $("bWrite").hidden = true; built = null; writeStage = "restart"; };
+  function noFile() { $("bWrite").hidden = true; built = null; writeStage = "restart"; }     /* a file made for another adapter or board is never written */
+  $("fBoard").onchange = function () { board = $("fBoard").value; store.set("board", board); showBoard(); noFile(); book.patch(aid, { board: board }); };
+  /* the saved adapters (AdapterBook above): this page works with one of them at a time */
+  function useAdapter(id) {
+    if (id !== aid && updater) return "Wait for the update over Wi-Fi to finish (or cancel it) before changing adapter.";
+    if (id !== aid && lobby && lobby.rewards) return "Stop sending rewards first (step 3), then change adapter.";
+    aid = id; keyHex(id); store.set("aid", aid); $("fAid").value = aidCode(); $("aidText").textContent = aid; noFile();
+    var b = book.get(id).board; if (NPL.BOARDS[b]) { board = b; store.set("board", b); showBoard(); }
+    book.use(id); if (mode === "md") startLobby();
+    return "";
+  }
+  var book = new AdapterBook({ store: store, page: "Neo-Pool MD", root: $("adapters"), skip: vaid, boards: NPL.BOARDS, current: function () { return aid; },
+                               pick: useAdapter, add: function () { return useAdapter(NPL.newAdapterId()); },
+                               code: function (id) { return id + "-" + keyHex(id); }, note: setupNote });
   NPL.WSEC.forEach(function (x) { var o = document.createElement("option"); o.value = x[0]; o.textContent = x[1]; $("fWsec").appendChild(o); });
   $("fWsec").value = String(wsec);
   $("fWsec").onchange = function () { wsec = +$("fWsec").value; store.set("wsec", String(wsec)); setupNote("Make the adapter file again and put it on the Pico for this to take effect."); };
@@ -1319,7 +1458,7 @@ if (typeof module !== "undefined") module.exports = NPL;
     savedPeer = null;
     try { savedPeer = JSON.parse(store.get(peerKey(), "null")); } catch (e) {}
     var mine = lobby = new NPL.Lobby({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, uid: uid, name: playerName(), aid: lobbyAid(),
-                            akey: keyOf(lobbyAid()), ident: ident, pins: pins, kind: mode, peer: savedPeer, onchange: render, onevent: event });
+                            akey: keyOf(lobbyAid()), ident: ident, pins: pins, kind: mode, peer: savedPeer, watch: book.ids(), onchange: render, onevent: event });
     identReady.then(function (k) { if (lobby !== mine) return; mine.ident = k; mine.start(); render(); });
     render();
   }
@@ -1352,6 +1491,8 @@ if (typeof module !== "undefined") module.exports = NPL;
       var page = NPL.configBlock({ ssid: ssid, pass: pass, broker: b.host, port: b.port, id: aid, name: playerName(), country: country,
                                    wsec: wsec, key: keyOf(aid) });
       built = NPL.buildUf2(fw, page, board);
+      var fwBuild = ""; try { fwBuild = NPL.fwImage(fw).build; } catch (e) {}       /* (a Pico W's has no name to read) */
+      book.file(aid, { build: fwBuild, ssid: ssid, board: board });
       writeStage = "restart"; writeLabel();
       var a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([built], { type: "application/octet-stream" }));
@@ -1485,6 +1626,7 @@ if (typeof module !== "undefined") module.exports = NPL;
       otaNote("Your adapter already runs build " + u.o.build + ". Press \"Send it anyway\" to send it again (to try the update itself)."); }
     else if (u.why === "rolledback" && u.trial) otaNote(OTA_WHY.rolledback + " " + trialText(u.trial), true);
     else otaNote(OTA_WHY[u.why] || "The update didn't work (" + u.why + ").", true);
+    if (u.phase === "done") book.file(u.o.aid, { build: u.o.build, air: true });
     if (u.phase === "done" || u.phase === "failed") { updater = null; if (u.why !== "same") { otaForce = false; $("bOta").textContent = "Update over Wi-Fi"; } }
   }
   $("bOta").onclick = function () {
@@ -1505,7 +1647,7 @@ if (typeof module !== "undefined") module.exports = NPL;
 
   $("fName").onchange = function () { store.set("name", playerName()); if (lobby) lobby.rename(playerName()); };
   $("fSsid").onchange = function () { store.set("ssid", $("fSsid").value.trim()); };
-  $("bNewAid").onclick = function () { var id = NPL.newAdapterId(); keyHex(id); $("fAid").value = id + "-" + keyHex(id); $("fAid").onchange(); };
+  $("bNewAid").onclick = function () { var why = useAdapter(NPL.newAdapterId()); setupNote(why || "New adapter added: make its file and put it on that Pico.", !!why); };
   $("fAid").onchange = function () {
     var v = $("fAid").value.trim().toLowerCase(), m = /^([0-9a-f]{8})(?:-([0-9a-f]{32}))?$/.exec(v);
     if (!m) { setupNote("An adapter code is the 8-character ID, a dash, then the 32-character key (0-9 and a-f).", true); $("fAid").value = aidCode(); return; }
@@ -1513,8 +1655,10 @@ if (typeof module !== "undefined") module.exports = NPL;
       setupNote("That's only the ID: copy the whole adapter code (with its key) from the computer you made the adapter's file on, or make a new file here.", true);
       $("fAid").value = aidCode(); return;
     }
-    aid = m[1]; if (m[2]) store.set("akey." + aid, m[2]);
-    store.set("aid", aid); $("fAid").value = aidCode(); $("aidText").textContent = aid; setupNote(""); if (mode === "md") startLobby();
+    var had = store.get("akey." + m[1], ""); if (m[2]) store.set("akey." + m[1], m[2]);
+    var why = useAdapter(m[1]);
+    if (why) { store.set("akey." + m[1], had); setupNote(why, true); $("fAid").value = aidCode(); return; }
+    setupNote("Now using " + book.get(aid).name + " (" + aid + ").");
   };
   $("fBroker").onchange = function () { brokerKey = $("fBroker").value; store.set("broker", brokerKey); startLobby(); Emu.adapterOff(); if (mode === "web") Emu.adapterOn();
     setupNote("Your adapter must use the same server: make and write its file again."); };
@@ -1537,6 +1681,7 @@ if (typeof module !== "undefined") module.exports = NPL;
   function btn(text, cls, fn) { var b = el("button", cls, text); b.type = "button"; b.onclick = fn; return b; }
   function render() {
     if (!lobby) return;
+    book.seen(lobby.seen);
     $("srvDot").className = "dot " + (lobby.connected ? "on" : "off");
     $("srvText").textContent = lobby.connected ? "In the lobby" : "Can't reach the lobby. Trying again...";
     $("myAdapterLine").textContent = mode === "web" ?
