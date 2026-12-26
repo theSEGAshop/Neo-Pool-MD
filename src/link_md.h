@@ -35,4 +35,8 @@ bool link_md_device(void);
 /* the port's lines as the link sees them: bit 0-3 D0-D3, bit 4 TH (the other console's strobe) */
 uint8_t link_md_lines(void);
 
+/* LINE TEST (linetest.h): the six wires on their own, the link stopped. Bits 0-3 D0-D3, 4 TR, 5 TH */
+uint8_t link_md_six(void);
+void link_md_six_pull(uint8_t low);
+
 #endif

@@ -15,6 +15,7 @@
 #include "audio.h"
 #include "minifmt.h"
 #include "link_md.h"
+#include "linetest.h"
 #include "../res/title_art.h"
 #include "items.h"
 #include "tourney.h"
@@ -1210,6 +1211,56 @@ static void link_test_frame(void)
     if (++lt_tick >= 60) { lt_tick = 0; lt_speed = l->bytes - lt_bytes0; lt_bytes0 = l->bytes; }
 }
 
+/* START on LINK TEST: the link adapter's six wires one at a time (linetest.h) */
+static bool lnt_on;
+static lines_t lnt;
+static u32 lnt_ms(void) { return SYS_isPAL() ? vtimer * 20 : vtimer * 50 / 3; }
+
+static void line_test_open(void)
+{
+    link_stop(&md_link);
+    link_md_six_pull(0);
+    lines_init(&lnt);
+    lnt_on = TRUE;
+}
+static void line_test_close(void)
+{
+    link_md_six_pull(0);
+    lnt_on = FALSE;
+    link_test_open();
+}
+static void line_test_frame(void) { link_md_six_pull(lines_frame(&lnt, lnt_ms(), link_md_six())); }
+
+static void draw_lines(void)
+{
+    static const char *const nm[LT6] = { "D0 PIN 1 GP2", "D1 PIN 2 GP3", "D2 PIN 3 GP4", "D3 PIN 4 GP5", "TR PIN 9 GP6", "TH PIN 7 GP7" };
+    char l[48], w[14], c[10];
+    u8 dead = 0, good = 0, seen = 0;
+    put_centre(8, "LINE TEST");
+    for (u8 i = 0; i < LT6; i++) {
+        const u8 r = lnt.r[i].res;
+        const char *s = r == LR_OK ? "OK" : r == LR_DEAD ? "NO ANSWER" : r == LR_LOOSE ? "LOOSE" : r == LR_STUCK ? "STUCK LOW" : "...";
+        if (r == LR_CROSSED || r == LR_JOINED) {
+            mini_snprintf(w, sizeof w, "%s %c%c", r == LR_CROSSED ? "SWAP" : "JOINED", nm[lnt.r[i].other][0], nm[lnt.r[i].other][1]);
+            s = w;
+        }
+        if (r != LR_NONE) seen++;
+        if (r == LR_OK) good++;
+        if (r == LR_DEAD) dead++;
+        mini_snprintf(c, sizeof c, "%u/%u", (unsigned)lnt.r[i].ok, (unsigned)lnt.r[i].tries);
+        mini_snprintf(l, sizeof l, "    %s  %-9s %s", nm[i], s, c);
+        if (r > LR_OK) put_hi((u16)(9 + i), l); else put_line((u16)(9 + i), l);
+    }
+    put_line(15, "");
+    put_centre_hi(16, seen < LT6 ? "TESTING..." : good == LT6 ? "ALL SIX WIRES GOOD" : dead == LT6 ? "ADAPTER NOT ANSWERING" : "CHECK THE WIRES IN COLOUR");
+    put_centre(17, dead == LT6 ? "NEEDS POWER AND TEST 10" : "BEND THE LEAD GENTLY:");
+    put_centre(18, dead == LT6 ? "OR NEWER FIRMWARE" : "A MISS SHOWS AS LOOSE");
+    put_line(19, "");
+    put_centre(TALL_LABEL, "LINK TEST > LINE TEST");
+    put_line(25, "START: COUNT AGAIN");
+    put_line(27, "            B BACK");
+}
+
 static void draw_link(void)
 {
     char l[48];
@@ -1242,7 +1293,7 @@ static void draw_link(void)
     put_centre(19, "NO CABLE: THE LINES READ 1");
 #endif
     put_centre(TALL_LABEL, "OPTIONS > LINK TEST");
-    put_line(25, "LEFT/RIGHT HOST OR JOIN");
+    put_line(25, "LEFT/RIGHT HOST/JOIN   START LINE TEST");
     put_line(27, "            B BACK");
 }
 
@@ -2170,6 +2221,13 @@ bool title_frame(u16 pressed, save_t *sv)
         if (pressed & (K_B | K_A | K_START)) { save_write(sv); sfx_ui(UI_MOVE); go(TS_EDIT); }
         break; }
     case TS_LINK:
+        if (lnt_on) {
+            if (pressed & K_B) { sfx_ui(UI_MOVE); line_test_close(); break; }
+            if (pressed & K_START) { sfx_ui(UI_SELECT); line_test_open(); }
+            line_test_frame();
+            break;
+        }
+        if ((pressed & K_START) && !lt_blocked) { sfx_ui(UI_SELECT); line_test_open(); break; }
 #ifdef NP_LINKDBG
         if (pressed & K_C) { report_req = TRUE; sfx_ui(UI_SELECT); break; }
         if ((pressed & K_A) && !lt_blocked) { stress_req = TRUE; sfx_ui(UI_SELECT); break; }
@@ -2264,7 +2322,7 @@ bool title_frame(u16 pressed, save_t *sv)
     case TS_MEMORY: draw_memory(sv); break;
     case TS_DELETE: draw_delete(sv); break;
     case TS_SURE: draw_sure(sv); break;
-    case TS_LINK: draw_link(); break;
+    case TS_LINK: if (lnt_on) draw_lines(); else draw_link(); break;
     case TS_REWARDS: draw_rewards(); break;
     case TS_ITEMS: draw_items(sv); break;
     case TS_NET: draw_lobby(sv); break;

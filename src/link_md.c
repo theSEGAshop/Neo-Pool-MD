@@ -90,6 +90,13 @@ void link_md_service(void) { if (active) link_service(&md_link, 4); }
 
 uint8_t link_md_lines(void) { return md_read(0); }
 
+uint8_t link_md_six(void)
+{
+    const u8 v = P2_DATA;
+    return (uint8_t)((v & 0x0F) | ((v & 0x60) >> 1));
+}
+void link_md_six_pull(uint8_t low) { P2_DATA = 0; P2_CTRL = (u8)((low & 0x0F) | ((low & 0x30) << 1)); }
+
 extern char _etext[];                                  /* the linker's end of the code */
 
 /* The build id: a checksum of the code, so two consoles with different builds of the game refuse to
