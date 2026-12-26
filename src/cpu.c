@@ -12,11 +12,13 @@
 static fx aim_jitter = CPU_AIM_JITTER;
 
 static bool pro_level;
+static uint8_t level_now = CPU_NORMAL;
 
 void cpu_set_level(int level)
 {
     aim_jitter = level <= CPU_BEGINNER ? FX_FROM_FLOAT(0.008) : level == CPU_EASY ? CPU_AIM_JITTER : FX_FROM_FLOAT(0.0008);
     pro_level = level >= CPU_PRO;
+    level_now = (uint8_t)(level < CPU_BEGINNER ? CPU_BEGINNER : level > CPU_PRO ? CPU_PRO : level);
 }
 
 #define CPU_MIN_COS    FX_FROM_FLOAT(0.30)       /* sharpest cut it will try (about 72 degrees) */
@@ -110,7 +112,7 @@ void cpu_begin_custom(cpu_t *c, const table_t *t, uint16_t legal, uint8_t pocket
     c->kicks = false;
     c->dry = 0;
     c->ps = 0; c->learn = 0; c->kind = 0;
-    c->is_break = is_break; c->pro = pro_level; c->push_ok = false;
+    c->is_break = is_break; c->pro = pro_level; c->level = level_now; c->push_ok = false;
     c->next_mask = 0; c->rotation = false; c->n_cand = 0; c->scan = 0; c->looked = 0; c->tested = false; c->esc_id = -1; c->best_cand = -1; c->best_val = -1; c->kick = false; c->wall = -1;
     c->n_bank = 0; c->have_curl = c->have_push = false; c->curl_chance = 0; c->pos_score[0] = c->pos_score[1] = c->pos_score[2] = 0;
     c->pot.elev = 0; c->pot.push = false; c->fb.elev = 0; c->fb.push = false;
@@ -262,40 +264,6 @@ static void think_pot(cpu_t *c, const table_t *t, int id, int pocket)
     if (c->kicks && g.cosv > FX_FROM_FLOAT(0.94)) c->pot.top = -FX_FROM_FLOAT(0.1);   /* nearly straight: stun, don't follow in */
 }
 
-/* One-cushion kick at a hidden ball: aim at the ball's mirror image in a cushion line (the cue ball's
- * centre turns at one radius from the cushion). Ignores spin and cushion friction, as a club player would. */
-static bool try_kick(const table_t *t, int id, int *best, fx *kx, fx *ky)
-{
-    const ball_t *cue = &t->balls[BALL_CUE], *o = &t->balls[id];
-    bool found = false;
-    for (int k = 0; k < 4; k++) {
-        fx mx = o->x, my = o->y, line;
-        if (k == 0)      { line = CUE_R;           mx = 2 * line - o->x; }
-        else if (k == 1) { line = TABLE_W - CUE_R; mx = 2 * line - o->x; }
-        else if (k == 2) { line = CUE_R;           my = 2 * line - o->y; }
-        else             { line = TABLE_H - CUE_R; my = 2 * line - o->y; }
-        fx dx = mx - cue->x, dy = my - cue->y;
-        fx bx, by;                                     /* where the cue ball meets the cushion */
-        if (k < 2) { if (dx == 0) continue; bx = line; by = cue->y + fx_div(fx_mul(dy, line - cue->x), dx); }
-        else       { if (dy == 0) continue; by = line; bx = cue->x + fx_div(fx_mul(dx, line - cue->y), dy); }
-        if (k < 2 && (by < CORNER_NOSE + CUE_R || by > TABLE_H - CORNER_NOSE - CUE_R)) continue;
-        if (k >= 2 && (bx < CORNER_NOSE + CUE_R || bx > TABLE_W - CORNER_NOSE - CUE_R ||
-                       fx_abs(bx - TABLE_W / 2) < POCKET_MOUTH)) continue;
-        segq_t s;
-        seg_set(&s, Q(cue->x), Q(cue->y), Q(bx), Q(by));
-        if (path_blocked(t, &s, -1, Q(CUE_R + BALL_R) + 12)) continue;
-        fx ll = fx_len(o->x - bx, o->y - by);
-        if (ll <= BALL_R + CUE_R) continue;
-        fx sh = fx_div(BALL_R + CUE_R, ll);              /* stop at the contact point */
-        seg_set(&s, Q(bx), Q(by), Q(o->x - fx_mul(o->x - bx, sh)), Q(o->y - fx_mul(o->y - by, sh)));
-        if (path_blocked(t, &s, id, Q(CUE_R + BALL_R) + 12)) continue;
-        int len = (int)(fx_len(dx, dy) >> 16);
-        if (*best <= -len - 500) continue;
-        *best = -len - 500; *kx = dx; *ky = dy; found = true;
-    }
-    return found;
-}
-
 #define CPU_DRY_BREAKUP 6                     /* shots without a pot before safeties turn into break-up shots */
 
 static void think_safe(cpu_t *c, const table_t *t, int id)
@@ -310,12 +278,6 @@ static void think_safe(cpu_t *c, const table_t *t, int id)
     fx power = (fx)3 * 8192;
     if (path_blocked(t, &s, id, Q(CUE_R + BALL_R) + 12)) {
         score -= 1000;                                   /* another ball would be hit first */
-        int kb = score; fx kx = 0, ky = 0;
-        if (!c->pro && c->kicks && try_kick(t, id, &kb, &kx, &ky)) {
-            score = kb; vx = kx; vy = ky;
-            int n = 3 + (int)(fx_len(kx, ky) >> 16) / 110;
-            power = (fx)(n > 6 ? 6 : n) * 8192;
-        }
     }
     if (c->have_fb && score <= c->fb_score) return;
     c->have_fb = true; c->fb_score = score; c->fb_id = (int8_t)id;
@@ -392,6 +354,12 @@ static void think_safe(cpu_t *c, const table_t *t, int id)
 #endif
 #ifndef CURL_PC
 #define CURL_PC 80
+#endif
+#ifndef SAFE_TOP
+#define SAFE_TOP (-FX_FROM_FLOAT(0.45))
+#endif
+#ifndef BANK_TOP
+#define BANK_TOP (-FX_FROM_FLOAT(0.45))
 #endif
 #ifndef SAFE_BELOW
 #define SAFE_BELOW 20                      /* no shot better than this (percent): play safe */
@@ -1003,9 +971,10 @@ static bool esc_step(cpu_t *c, const table_t *t)       /* true: it has looked ev
 {
     /* the parts seen of every ball first; the curls and cushions only if there are none */
     if (c->scan < c->n_targets) { esc_seen(c, t, c->targets[c->scan++]); return false; }
-    if (c->esc[0].score >= ESC_SEEN && c->esc[1].score) return true;
+    if (c->esc[0].score >= ESC_SEEN && (c->esc[1].score || !c->pro)) return true;
+    if (c->level == CPU_BEGINNER) return true;             /* a beginner looks no further than what he can see */
     const int s = c->scan - c->n_targets, per = ESC_STEPS - 1;
-    if (s >= c->n_targets * per || (s % per == 0 && s && c->esc[1].score)) return true;    /* two ways will do */
+    if (s >= c->n_targets * per || (s % per == 0 && s && (c->esc[1].score || (!c->pro && c->esc[0].score)))) return true;    /* two ways will do */
     const int id = c->targets[s / per], k = s % per;
     c->scan++;
     if (k < ESC_CURLS * 3) esc_curl(c, t, id, k / 3, k % 3);
@@ -1277,9 +1246,15 @@ static bool final_step(cpu_t *c, const table_t *t)
         if (c->is_break) { c->ps = ST_DONE; return true; }
         c->test_kind = TR_CONTACT;
         if (c->pro) { c->scan = 0; c->ps = ST_READ; return false; }
-        if (!c->have_pot) { c->ps = ST_DONE; return true; }      /* a safety: played as it is */
+        if (!c->have_pot) {
+            /* a safety: played as it is, unless every ball is behind another: then a way round */
+            if (!c->have_fb || c->fb_score > -1000) { c->ps = ST_DONE; return true; }
+            c->esc[0].score = c->esc[1].score = 0; c->kick = false; c->scan = 0; c->ps = ST_KICK;
+            return false;
+        }
         plan_from_pot(c, c->pot.top);
         c->kind = K_POT;
+        if (c->level >= CPU_NORMAL) c->test_kind = TR_REST;      /* NORMAL watches for the cue ball going in too */
     first_aim: {
         fx cosv, d; plan_geom(c, t, &cosv, &d);
         c->slot = learn_slot(cosv, c->pl.power, c->pl.top);
@@ -1336,7 +1311,13 @@ static bool final_step(cpu_t *c, const table_t *t)
         return false; }
 
     case ST_KICK:
-        if (esc_step(c, t)) { c->scan = 0; c->ps = c->esc[0].score ? ST_SAFETY : ST_TRACE; if (c->esc[0].score) esc_take(c, 0); }
+        if (esc_step(c, t)) {
+            c->scan = 0;
+            if (c->esc[0].score) esc_take(c, 0);
+            if (c->pro) c->ps = c->esc[0].score ? ST_SAFETY : ST_TRACE;
+            else if (!c->esc[0].score && c->level >= CPU_NORMAL) { c->tested = true; c->ps = ST_TRACE; }
+            else { if (c->esc[0].score) jitter_dir(c, &c->fb.dx, &c->fb.dy); c->ps = ST_DONE; return true; }
+        }
         return false;
 
     case ST_TRACE:                                     /* nothing simple reaches one: all the way round the table */
@@ -1371,7 +1352,11 @@ static bool final_step(cpu_t *c, const table_t *t)
                 if (!c->esc[1].score) { c->esc[0].score = 0; c->tested = true; c->scan = 0; c->ps = ST_TRACE; return false; }
                 esc_take(c, 1); jitter_dir(c, &c->fb.dx, &c->fb.dy); c->ps = ST_DONE; return true;
             }
-            if (c->tr_hit == c->pl.id && !c->fb.elev && !c->sim.ev.potted_count && !c->sim.ev.cushion_after_contact_mask && c->fb.power < FX_FROM_FLOAT(0.7))
+            if (c->sim.balls[BALL_CUE].state != BALL_ON_TABLE) {                  /* right ball, but the cue ball went in */
+                if (c->esc[1].score && c->fb_score <= -1000 && c->esc[1].score >= ESC_CURL) esc_take(c, 1);
+                else if (c->fb.elev || c->kick) c->fb.power += FX_ONE / 16;         /* those need their pace: only a touch */
+                else { c->fb.top = c->fb.top == SPIN_ROLL_TOP ? SAFE_TOP : SPIN_ROLL_TOP; c->fb.power = c->fb.power > FX_FROM_FLOAT(0.4) ? c->fb.power - FX_ONE / 8 : c->fb.power + FX_ONE / 8; }
+            } else if (c->tr_hit == c->pl.id && !c->fb.elev && !c->sim.ev.potted_count && !c->sim.ev.cushion_after_contact_mask && c->fb.power < FX_FROM_FLOAT(0.7))
                 c->fb.power += FX_ONE / 4;             /* nothing reached a cushion: firmer */
             if (c->kind == K_KICK) jitter_dir(c, &c->fb.dx, &c->fb.dy);
             c->ps = ST_DONE; return true;
@@ -1415,6 +1400,9 @@ static bool final_step(cpu_t *c, const table_t *t)
             for (int k = 0; k < 3; k++) if (pos_top[k] != c->pl.top) { const int s = read_position(c, t, &c->cand[c->best_cand], pos_top[k], c->pl.power); if (s > best) { best = s; bt = pos_top[k]; } }
             c->pl.top = bt;
         }
+        if (!c->pro && c->kind == K_POT && c->tr_hit == c->pl.id && c->sim.balls[BALL_CUE].state != BALL_ON_TABLE)
+            c->pl.top = c->pl.top == SPIN_ROLL_TOP ? 0 : c->pl.top > 0 ? -FX_FROM_FLOAT(0.45) : SPIN_ROLL_TOP;   /* NORMAL: hold it back */
+        if (c->kind == K_BANK && c->sim.balls[BALL_CUE].state != BALL_ON_TABLE) c->pl.top = BANK_TOP;
         if (((c->kind == K_BANK || c->kind == K_CURL) && c->tr_hit != c->pl.id) ||
             (c->kind == K_BANK && c->sim.balls[c->pl.id].state == BALL_ON_TABLE && c->near2 > FX_FROM_INT(60))) {   /* (or it met another ball on the way) */
             /* it didn't even reach the ball: the best plain pot, from what it knows of such shots, or the safety */

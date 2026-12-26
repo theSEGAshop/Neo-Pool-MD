@@ -1011,7 +1011,7 @@ int game_legal_rank(const game_t *g, const table_t *t, int id, int *count)
 
 void game_cpu_begin(const game_t *g, cpu_t *c, const table_t *t, uint32_t seed)
 {
-    cpu_set_level(game_seat_level(g, g->current));
+    cpu_set_level(game_seat_level(g, game_current(g)));   /* (English 8-ball keeps its own turn: g->current stays at 0 there) */
     if (game_is_english(g)) { cpu_begin(c, &g->eng, t, seed); return; }
     int own = game_own_pocket(g, g->current);
     uint8_t pockets = own >= 0 ? (uint8_t)(1u << own) : 0x3F;
@@ -1030,7 +1030,7 @@ void game_cpu_begin(const game_t *g, cpu_t *c, const table_t *t, uint32_t seed)
 bool game_cpu_play_on(const game_t *g, const table_t *t)
 {
     /* below PRO the CPU always plays on; PRO plays on only with a decent pot on, else passes it back */
-    if (game_seat_level(g, g->current) < CPU_PRO) return true;
+    if (game_seat_level(g, game_current(g)) < CPU_PRO) return true;
     int own = game_own_pocket(g, g->current);
     uint16_t avoid = g->cfg.mode == GM_CUTTHROAT ? cut_group(g, g->current) : 0;
     return cpu_worth_playing(t, game_legal_mask(g, t), own >= 0 ? (uint8_t)(1u << own) : 0x3F, avoid);

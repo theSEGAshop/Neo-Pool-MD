@@ -86,6 +86,7 @@ typedef struct {
     bool     have_push; cpu_plan_t push_plan;
     cpu_esc_t esc[2];                    /* the best two ways to reach a hidden ball (score 0: none) */
     int8_t   esc_id; bool tested;
+    uint8_t  level;
     uint8_t  n_cand, looked; uint16_t scan;               /* the pots it is weighing up; how far it has got round the table */
     cpu_cand_t cand[CPU_CANDS];
     int      best_val; int8_t best_cand; fx best_top, best_power, alt_top;   /* the best shot read so far */
@@ -96,7 +97,9 @@ typedef struct {
     table_t  sim;                        /* the scratch table */
 } cpu_t;
 
-/* Skill levels. BEGINNER, EASY and NORMAL differ in aiming error only; PRO aims as NORMAL does and also
+/* Skill levels. BEGINNER, EASY and NORMAL differ in aiming error and in how they get at a hidden ball (BEGINNER:
+ * any part of it he can see; EASY: also a curl or a cushion; NORMAL: also right round the table, and it notices its
+ * test going in-off); PRO aims as NORMAL does and also
  * plays position (stun / follow / screw), one-cushion banks and curl round a ball in the way, and takes
  * push-outs. */
 #define CPU_LEVELS 4
