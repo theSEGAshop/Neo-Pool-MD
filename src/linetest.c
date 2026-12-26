@@ -12,9 +12,21 @@ void lines_init(lines_t *t)
     t->step = 10;
 }
 
+void lines_only(lines_t *t, uint8_t only)
+{
+    lines_init(t);
+    t->only = only;
+    if (only) t->line = (uint8_t)(only - 1);
+}
+
 static void done(lines_t *t, uint8_t res, uint8_t other)
 {
     const uint8_t i = t->line;
+    if (t->only) {
+        t->news = res == LR_OK ? 1 : 2;
+        t->hist = (t->hist << 1) | (res == LR_OK);
+        if (t->hist_n < 24) t->hist_n++;
+    }
     if (t->r[i].tries >= 999) t->r[i].tries = t->r[i].ok = 0;
     t->r[i].tries++;
     if (res == LR_OK) t->r[i].ok++;
@@ -26,6 +38,7 @@ static void done(lines_t *t, uint8_t res, uint8_t other)
     if ((res == LR_OK || res == LR_DEAD) && t->r[i].ok && t->r[i].ok != t->r[i].tries) res = LR_LOOSE;
     t->r[i].res = res;
     t->step = 0;
+    if (t->only) return;
     if (++t->line >= LT6) { t->line = 0; if (t->rounds < 9999) t->rounds++; }
 }
 
@@ -59,7 +72,7 @@ uint8_t lines_frame(lines_t *t, uint32_t now, uint8_t high)
     case 4:                                            /* the answer comes 20 ms after we let go */
         if (d < 10) break;
         if (!(high & me)) { t->fell = now; t->step = 5; }
-        else if (d > 150) { if (t->joined) done(t, LR_JOINED, (uint8_t)(t->joined - 1)); else done(t, LR_DEAD, 0); t->step = 9; }
+        else if (d > (t->only ? 90 : 150)) { if (t->joined) done(t, LR_JOINED, (uint8_t)(t->joined - 1)); else done(t, LR_DEAD, 0); t->step = 9; }
         break;
     case 5: {
         const uint32_t len = now - t->fell;
@@ -77,7 +90,10 @@ uint8_t lines_frame(lines_t *t, uint32_t now, uint8_t high)
         if (high & me) t->step = 0;
         else if (d > 500) done(t, LR_STUCK, 0);
         break;
-    case 9: if (now - t->let_go >= ALL_MS) t->step = 0; break;   /* the adapter may still be answering: not the next line's fault */
+    case 9:
+        /* on one line only its own answer can still be coming, and once that's over it's tried again at once */
+        if (now - t->let_go >= (t->only && t->hist_n ? 60u + SLOT * t->only : ALL_MS)) t->step = 0;
+        break;   /* the adapter may still be answering: not the next line's fault */
     case 8: if (d >= 30) t->step = 0; break;           /* a pause between lines */
     }
     return 0;

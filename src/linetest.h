@@ -14,8 +14,12 @@ typedef struct {
     uint32_t at, fell, let_go;
     struct { uint8_t res, other, cross_n; uint16_t ok, tries; } r[LT6];
     uint16_t rounds;
+    uint8_t only;                                      /* 0: all six in turn; 1-6: just line only-1, over and over (finding a break) */
+    uint8_t news;                                      /* that line's last try, for the caller to clear: 1 contact, 2 none */
+    uint32_t hist; uint8_t hist_n;                     /* its last 24 tries, bit 0 the newest (1 = contact) */
 } lines_t;
 
 void lines_init(lines_t *t);
+void lines_only(lines_t *t, uint8_t only);             /* starts again, on one line (1-6) or all (0) */
 uint8_t lines_frame(lines_t *t, uint32_t now_ms, uint8_t high);   /* once a frame; high: bit = 1 the line reads high. Returns the lines to pull low */
 #endif

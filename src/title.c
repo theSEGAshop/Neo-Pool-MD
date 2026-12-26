@@ -1220,7 +1220,7 @@ static void line_test_open(void)
 {
     link_stop(&md_link);
     link_md_six_pull(0);
-    lines_init(&lnt);
+    lines_only(&lnt, lnt.only);
     lnt_on = TRUE;
 }
 static void line_test_close(void)
@@ -1229,7 +1229,12 @@ static void line_test_close(void)
     lnt_on = FALSE;
     link_test_open();
 }
-static void line_test_frame(void) { link_md_six_pull(lines_frame(&lnt, lnt_ms(), link_md_six())); }
+static void line_test_frame(void)
+{
+    link_md_six_pull(lines_frame(&lnt, lnt_ms(), link_md_six()));
+    if (lnt.news == 1) sfx_ui(UI_CHANGE);              /* one line: a tick for every contact, to watch the lead and not the screen */
+    lnt.news = 0;
+}
 
 static void draw_lines(void)
 {
@@ -1248,16 +1253,25 @@ static void draw_lines(void)
         if (r == LR_OK) good++;
         if (r == LR_DEAD) dead++;
         mini_snprintf(c, sizeof c, "%u/%u", (unsigned)lnt.r[i].ok, (unsigned)lnt.r[i].tries);
-        mini_snprintf(l, sizeof l, "    %s  %-9s %s", nm[i], s, c);
+        mini_snprintf(l, sizeof l, "  %c %s  %-9s %s", lnt.only == i + 1 ? '>' : ' ', nm[i], s, c);
         if (r > LR_OK) put_hi((u16)(9 + i), l); else put_line((u16)(9 + i), l);
     }
     put_line(15, "");
-    put_centre_hi(16, seen < LT6 ? "TESTING..." : good == LT6 ? "ALL SIX WIRES GOOD" : dead == LT6 ? "ADAPTER NOT ANSWERING" : "CHECK THE WIRES IN COLOUR");
-    put_centre(17, dead == LT6 ? "NEEDS POWER AND TEST 10" : "BEND THE LEAD GENTLY:");
-    put_centre(18, dead == LT6 ? "OR NEWER FIRMWARE" : "A MISS SHOWS AS LOOSE");
+    if (lnt.only) {
+        for (u8 i = 0; i < 24; i++) l[i] = i >= lnt.hist_n ? ' ' : (lnt.hist >> i) & 1 ? 'O' : '-';   /* newest on the left */
+        l[24] = 0;
+        const bool on = lnt.hist & 1;
+        if (lnt.hist_n && !on) put_centre_hi(16, "NO CONTACT"); else put_centre(16, lnt.hist_n ? "* CONTACT *" : "TESTING...");
+        put_centre(17, l);
+        put_centre(18, "A TICK = CONTACT");
+    } else {
+        put_centre_hi(16, seen < LT6 ? "TESTING..." : good == LT6 ? "ALL SIX WIRES GOOD" : dead == LT6 ? "ADAPTER NOT ANSWERING" : "CHECK THE WIRES IN COLOUR");
+        put_centre(17, dead == LT6 ? "NEEDS POWER AND TEST 10" : "BEND THE LEAD GENTLY:");
+        put_centre(18, dead == LT6 ? "OR NEWER FIRMWARE" : "A MISS SHOWS AS LOOSE");
+    }
     put_line(19, "");
     put_centre(TALL_LABEL, "LINK TEST > LINE TEST");
-    put_line(25, "START: COUNT AGAIN");
+    put_line(25, "UP/DOWN ONE WIRE   START COUNT AGAIN");
     put_line(27, "            B BACK");
 }
 
@@ -2223,11 +2237,12 @@ bool title_frame(u16 pressed, save_t *sv)
     case TS_LINK:
         if (lnt_on) {
             if (pressed & K_B) { sfx_ui(UI_MOVE); line_test_close(); break; }
+            if (pressed & (K_UP | K_DOWN)) { lnt.only = (u8)((lnt.only + (pressed & K_DOWN ? 1 : LT6)) % (LT6 + 1)); sfx_ui(UI_MOVE); line_test_open(); }
             if (pressed & K_START) { sfx_ui(UI_SELECT); line_test_open(); }
             line_test_frame();
             break;
         }
-        if ((pressed & K_START) && !lt_blocked) { sfx_ui(UI_SELECT); line_test_open(); break; }
+        if ((pressed & K_START) && !lt_blocked) { sfx_ui(UI_SELECT); lnt.only = 0; line_test_open(); break; }
 #ifdef NP_LINKDBG
         if (pressed & K_C) { report_req = TRUE; sfx_ui(UI_SELECT); break; }
         if ((pressed & K_A) && !lt_blocked) { stress_req = TRUE; sfx_ui(UI_SELECT); break; }
