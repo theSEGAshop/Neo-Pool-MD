@@ -169,7 +169,7 @@ static void play_reset(net_t *t)
     t->st = NS_PLAY;
     t->ev = 0; t->settled = false; t->peer_has = false; t->pend_has = false;
     t->checked_ev = 0xFFFF; t->want_state = t->resync_wait = t->state_ready = false; t->stage_got = 0;
-    t->peer_paused = false;
+    t->peer_paused = t->my_paused = false; t->last_mine = false; t->stall = 0;
 }
 
 bool net_go(net_t *t)
@@ -227,6 +227,7 @@ void net_act(net_t *t, const net_act_t *a)
     put32(&m[7], (uint32_t)a->a); put32(&m[11], (uint32_t)a->b); put32(&m[15], (uint32_t)a->c);
     put32(&m[19], (uint32_t)a->d); put32(&m[23], (uint32_t)a->e);
     enqueue(t, m, 27);
+    copy(t->last_act, m, 27); t->last_mine = true; t->stall = 0;
 }
 
 bool net_remote(net_t *t, net_act_t *a)
@@ -234,7 +235,7 @@ bool net_remote(net_t *t, net_act_t *a)
     if (!t->pend_has || !t->settled || t->resync_wait) return false;
     if (t->pend_ev != (uint16_t)(t->ev + 1)) { t->pend_has = false; return false; }   /* not ours to apply: dropped */
     *a = t->pend; t->pend_has = false;
-    t->ev++; t->settled = false;
+    t->ev++; t->settled = false; t->last_mine = false; t->stall = 0;
     t->aim_in_new = false;                             /* watching the shot just made is over */
     return true;
 }
@@ -263,7 +264,7 @@ uint8_t net_aim(net_t *t, uint8_t *p)
     return t->aim_in_n;
 }
 
-void net_send_pause(net_t *t, bool paused) { uint8_t m[2] = { T_PAUSE, paused }; enqueue(t, m, 2); }
+void net_send_pause(net_t *t, bool paused) { t->my_paused = paused; uint8_t m[2] = { T_PAUSE, paused }; enqueue(t, m, 2); }
 void net_send_quit(net_t *t) { uint8_t m[1] = { T_QUIT }; enqueue(t, m, 1); }
 void net_send_quit_done(net_t *t) { uint8_t m[2] = { T_QUIT, 1 }; enqueue(t, m, 2); }
 
@@ -290,6 +291,29 @@ void net_state_taken(net_t *t, uint32_t hash)
     uint8_t m[7];
     m[0] = T_CHECK; put16(&m[1], t->ev); put32(&m[3], hash);
     enqueue(t, m, 7);
+}
+
+/* ---- things that went missing ----
+ * On a cable nothing does: a packet is acked by the other console. Through two adapters the ack comes from our own
+ * adapter, so what it was holding when the message server dropped is gone, and both consoles used to wait for ever.
+ * So whoever is waiting for the other says its last word again now and then; the other ignores what it has. */
+static void send_check(net_t *t, bool ask)
+{
+    uint8_t m[8];
+    m[0] = T_CHECK; put16(&m[1], t->ev); put32(&m[3], t->my_hash); m[7] = ask;
+    enqueue(t, m, 8);
+}
+static void say_again(net_t *t)
+{
+    const bool behind = !t->peer_has || t->peer_ev != t->ev;
+    const bool differ = !behind && t->host && t->peer_hash != t->my_hash && !t->want_state;   /* our state never got there */
+    if (t->st != NS_PLAY || !t->settled || t->lost || t->peer_quit || !(behind || differ)) { t->stall = 0; return; }
+    if (++t->stall < (differ ? 4 * NET_AGAIN_FRAMES : NET_AGAIN_FRAMES) || t->qn) return;
+    t->stall = 0;
+    if (differ) { t->want_state = true; return; }
+    if (t->ev == 0 && t->host && !t->peer_has) { uint8_t g[2] = { T_GO, t->setup_ver }; enqueue(t, g, 2); }
+    if (t->last_mine) enqueue(t, t->last_act, 27);
+    send_check(t, true);
 }
 
 /* ---- incoming ---- */
@@ -343,6 +367,7 @@ static void got(net_t *t, const uint8_t *m, int n)
             const bool again = t->peer_has && ev == t->peer_ev;   /* the joiner's checksum after a resync */
             t->peer_has = true; t->peer_ev = ev; t->peer_hash = get32(&m[3]);
             if (!again) compare(t);
+            if (n >= 8 && m[7] && t->settled) send_check(t, false);   /* it is stuck waiting for ours: here it is again */
         }
         break;
     case T_PAUSE: if (n >= 2) t->peer_paused = m[1] != 0; break;
@@ -355,6 +380,7 @@ static void got(net_t *t, const uint8_t *m, int n)
     case T_STATE:
         if (!t->host && t->resync_wait && n >= 6) {
             const uint16_t off = get16(&m[3]), len = m[5];
+            if (off == 0) t->stage_got = 0;            /* from the start (perhaps again: pieces went missing) */
             if (off + len <= t->state_size && 6 + len <= n) {
                 copy(t->stage + off, &m[6], len);
                 t->stage_got = (uint16_t)(t->stage_got + len);
@@ -378,6 +404,10 @@ void net_frame(net_t *t)
         }
         return;
     }
+    if (t->down) {                                     /* back after a break */
+        if (t->st == NS_LOBBY) t->hello_sent = false;  /* say who we are, the game and our seats again */
+        else if (t->st == NS_PLAY) { t->stall = NET_AGAIN_FRAMES - 30; net_send_pause(t, t->my_paused); }
+    }
     t->down = 0;
     if (t->st == NS_LINKING) t->st = NS_LOBBY;
     if (!t->hello_sent) {
@@ -394,5 +424,6 @@ void net_frame(net_t *t)
         if (n > 0) got(t, m, n);
         if (t->pend_has) break;                        /* one action waits at a time: the rest stay in the link */
     }
+    say_again(t);
     pump(t);
 }

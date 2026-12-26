@@ -27,7 +27,10 @@
 #include "link.h"
 #include "modes.h"
 
-#define NET_LOST_FRAMES 300          /* frames without a connection: the game is over */
+#define NET_LOST_FRAMES 720          /* frames without a connection: the game is over (12 s: an adapter that loses
+                                        the message server for a moment needs a few seconds to get back) */
+#define NET_DOWN_FRAMES 45           /* ...and after this many the players are told it's being got back */
+#define NET_AGAIN_FRAMES 150         /* waiting this long for the other console: say the last thing again */
 #define NET_NAME 8
 #define NET_AIM_MAX 12               /* bytes of a watching message (the front end's own format) */
 
@@ -72,6 +75,9 @@ typedef struct {
     uint32_t my_hash;
     bool     peer_has; uint16_t peer_ev; uint32_t peer_hash;
     bool     pend_has; uint16_t pend_ev; net_act_t pend;   /* the other console's next action */
+    uint8_t  last_act[27]; bool last_mine;   /* the last action, when it was ours: sent again if it went missing */
+    uint16_t stall;                  /* frames we've waited for the other console to catch up */
+    bool     my_paused;
     bool     peer_paused, peer_quit, lost;
     bool     peer_quit_done;          /* the other console left after the game had finished there */
     uint32_t desyncs;

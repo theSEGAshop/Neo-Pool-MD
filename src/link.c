@@ -1,11 +1,11 @@
 /* link.c - two consoles over a Zero Tolerance link cable (see link.h). */
+#ifdef NP_LINKDBG                    /* Neo-Pool MD's debug build only: records what the link did */
 #include "linkdbg.h"
-#include "link.h"
-#ifdef NP_LINKDBG
 #define LDBG(x) x
 #else
 #define LDBG(x)
 #endif
+#include "link.h"
 
 #define BUS      0x0F
 #define STROBE   0x10

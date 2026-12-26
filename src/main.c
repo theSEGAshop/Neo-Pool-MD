@@ -2656,6 +2656,13 @@ static void app_init(void)
 static void net_play_frame(void)
 {
     net_frame(&md_net);
+    {   /* the link is down but not given up yet: say so, and when it's back */
+        static bool shown;
+        if (net_over) shown = FALSE;
+        else if (md_net.down >= NET_DOWN_FRAMES && !md_net.peer_quit) {
+            if (!shown) { shown = TRUE; set_msg(" LINK DOWN - GETTING IT BACK..."); }
+        } else if (shown) { shown = FALSE; set_msg(" LINK BACK - CARRY ON"); }
+    }
     if (msg_held && over_agreed()) { msg_held = FALSE; set_msg(held_msg); sfx_win(); }   /* both agree: the result */
     /* The other console left after the game had finished there (its player went to the title from the end of
        the game), while this one is still playing out the last shot or about to apply it: carry on here until
