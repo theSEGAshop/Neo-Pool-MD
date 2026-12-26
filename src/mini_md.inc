@@ -638,12 +638,16 @@ static bool ms_net_frame(void)
     if (!net_over && (md_net.lost || md_net.peer_quit)) {
         net_over = TRUE;
         snprintf(mini_msg, sizeof mini_msg, "%s", md_net.lost ? " LINK LOST - NOT COUNTED. A: MENU" : " THE OTHER CONSOLE QUIT. A: MENU");
+        alone_frames = 0;
+#ifdef NP_LINKDBG
+        ld_keep(md_net.desyncs, &md_link);
+#endif
         mini_msg_serial++;
         ms = MS_PLAY; ms_paused = FALSE; ms_drawn = FALSE;
         ms_table_bg();
     }
     if (net_over) {
-        if (ms_joy_pressed[JOY_1] & (K_A | K_C | K_START)) { ms_leave(); back_to_title(); }
+        if ((ms_joy_pressed[JOY_1] & (K_A | K_C | K_START)) || left_alone()) { ms_leave(); back_to_title(); }
         return FALSE;
     }
     if (net_need_state(&md_net)) {

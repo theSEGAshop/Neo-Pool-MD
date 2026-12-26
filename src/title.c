@@ -1149,7 +1149,7 @@ static void draw_edit(const save_t *sv)
  * HOST, the other JOIN; once connected they swap numbered test packets and check every one. ---- */
 static bool link_host = TRUE;
 #ifdef NP_LINKDBG
-extern bool stress_req;
+extern bool stress_req, report_req;
 bool stress_host(void) { return link_host; }
 #endif
 static u32 lt_sent, lt_got, lt_wrong, lt_expect;
@@ -1232,9 +1232,12 @@ static void draw_link(void)
     put_line(15, l);
     put_line(16, "");
     put_centre(17, "CABLE IN PORT 2 ON BOTH CONSOLES");
+#ifndef NP_LINKDBG
     put_centre(18, "ONE HOST, ONE JOIN");
+#endif
 #ifdef NP_LINKDBG
-    put_centre(19, "A: STRESS TEST (PRESS IT ON BOTH)");
+    put_centre(18, "A: STRESS TEST (PRESS IT ON BOTH)");
+    put_centre(19, "C: REPORT ON THE LAST LINK GAME");
 #else
     put_centre(19, "NO CABLE: THE LINES READ 1");
 #endif
@@ -2168,6 +2171,7 @@ bool title_frame(u16 pressed, save_t *sv)
         break; }
     case TS_LINK:
 #ifdef NP_LINKDBG
+        if (pressed & K_C) { report_req = TRUE; sfx_ui(UI_SELECT); break; }
         if ((pressed & K_A) && !lt_blocked) { stress_req = TRUE; sfx_ui(UI_SELECT); break; }
 #endif
         if (d) { link_host = !link_host; sfx_ui(UI_CHANGE); if (!lt_blocked) link_test_start(); }

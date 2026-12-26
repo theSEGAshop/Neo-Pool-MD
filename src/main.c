@@ -1628,13 +1628,24 @@ static void start_match(void)
     if (netplay) net_settle(&md_net, net_hash(&game, &table, breaker));   /* action 0: the first rack */
 }
 
+/* a link game that is over because the other console went: with nobody at this one either, its message used to
+ * stay until a button was pressed, so the menu and the idle demo never came back. TRUE after a minute untouched. */
+#define ALONE_SECONDS 60
+static u32 alone_frames;
+static u32 demo_secs(u16 s);
+static bool left_alone(void)
+{
+    if (read_joy(JOY_ALL)) { alone_frames = 0; return FALSE; }
+    return ++alone_frames >= demo_secs(ALONE_SECONDS);
+}
+
 #ifdef NP_LINKDBG
 static void dbg_report(bool st);
 #endif
 static void back_to_title(void)
 {
 #ifdef NP_LINKDBG
-    if (netplay && net_over) { net_close(&md_net); dbg_report(FALSE); }
+    if (netplay && net_over && alone_frames < demo_secs(ALONE_SECONDS)) { net_close(&md_net); dbg_report(FALSE); }   /* (left alone: later, from LINK TEST) */
 #endif
     /* unfinished: an abandoned game - unless the other console quit or the link was lost (not counted) */
     if (game_phase(&game) != PHASE_FRAME_OVER && !net_over) stats_game_abandon(&save, &sctx, &game);
@@ -2283,6 +2294,7 @@ static void play_input(u16 pad, u16 pressed)
     const phase_t ph = game_phase(&game);
     if (net_over) {                                    /* the other console quit / the link was lost */
         if (pressed & (K_A | K_C | K_START)) { sfx_ui(UI_SELECT); back_to_title(); }
+        else if (left_alone()) back_to_title();       /* nobody there: the menu, and in time the demo */
         return;
     }
     if (ph == PHASE_FRAME_OVER) {
@@ -2648,16 +2660,20 @@ static void net_play_frame(void)
        ends here (a desync): then it is the not-counted quit as before. */
     if (!net_over && md_net.peer_quit && md_net.peer_quit_done && game_phase(&game) != PHASE_FRAME_OVER &&
         net_catch_up < 15 * (SYS_isPAL() ? 50 : 60)) {
-        if (net_catch_up++ == 0) set_msg(" THE OTHER CONSOLE LEFT - FINISHING THE GAME");
+        if (net_catch_up++ == 0) set_msg(" OTHER SIDE LEFT - FINISHING THE GAME");
         return;
     }
     if (!net_over && (md_net.lost || md_net.peer_quit)) {
         net_over = TRUE;
+        alone_frames = 0;
+#ifdef NP_LINKDBG
+        ld_keep(md_net.desyncs, &md_link);
+#endif
         if (paused) pause_close();
         /* a finished game was counted when it ended (stats_after_shot), whatever happens to the link after */
         set_msg(game_phase(&game) == PHASE_FRAME_OVER ? (md_net.peer_quit ? " THE OTHER CONSOLE LEFT. A: MENU"
                                                                            : " LINK CLOSED - GAME COUNTED. A: MENU") :
-                md_net.lost ? " LINK LOST - NOT COUNTED. A: MENU" : " THE OTHER CONSOLE QUIT - NOT COUNTED. A: MENU");
+                md_net.lost ? " LINK LOST - NOT COUNTED. A: MENU" : " OTHER SIDE QUIT - NOT COUNTED. A: MENU");
         return;
     }
     if (net_need_state(&md_net)) {
@@ -2709,6 +2725,7 @@ static void game_frame(void)
             title_idle((u16)idle_frames, (u16)demo_secs(DEMO_IDLE_SECONDS));   /* the ring thins out: the hidden timer */
 #ifdef NP_LINKDBG
             if (stress_req) stress_begin();
+            if (report_req) { report_again(); anim_tick++; return; }
 #endif
             if (app == APP_SETUP) { anim_tick++; return; }   /* the title draws itself */
         }

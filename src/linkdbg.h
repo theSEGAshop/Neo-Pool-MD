@@ -32,12 +32,14 @@ typedef struct {
     u16 ndrop; bool down, off;
     u32 work_sum, frames; u16 work, work_max;    /* sub-ticks (76800 a second) */
     u32 f0;
-    u8  tag, stage;
+    u8  tag, stage, host;
+    u32 t1; u16 bad, desyncs;      /* at the end of a link game (ld_keep) */
     ld_drop_t log[LD_LOG];
 } ld_t;
-extern ld_t ld;
+extern ld_t ld, ld_last;             /* now; the last link game */
 
 void ld_clear(void);               /* everything */
+void ld_keep(u32 desyncs, const link_t *l);   /* the link game is over: keep its readings, count nothing more */
 void ld_stage(u8 n);               /* the counters, not the drop log */
 void ld_move(link_t *l);
 void ld_drop(link_t *l, u8 cause);

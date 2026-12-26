@@ -2,7 +2,7 @@
 #include "linkdbg.h"
 #ifdef NP_LINKDBG
 #include <string.h>
-ld_t ld;
+ld_t ld, ld_last;
 
 static u16 frame_ticks(void) { return SYS_isPAL() ? 1536 : 1280; }
 u16 ld_pct(u32 t) { u32 p = t * 100 / frame_ticks(); return p > 999 ? 999 : (u16)p; }
@@ -12,6 +12,11 @@ void ld_stage(u8 n)
     ld.glitch = ld.unsteady = ld.stomp = 0; ld.gap = 0; ld.gap_tag = ' '; ld.back = 0;
     ld.work_sum = ld.frames = 0; ld.work_max = 0; ld.stage = n;
     ld.last_vt = vtimer;
+}
+void ld_keep(u32 desyncs, const link_t *l)
+{
+    ld.t1 = vtimer; ld.host = l->host; ld.bad = (u16)l->frames_bad; ld.desyncs = (u16)desyncs; ld.off = TRUE;
+    ld_last = ld;
 }
 void ld_clear(void)
 {

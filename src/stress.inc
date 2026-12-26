@@ -73,7 +73,7 @@ static void rp_log(void)
 static void rp_head(void)
 {
     char b[48];
-    snprintf(b, sizeof b, " %s %s %s", NP_VERSION, md_link.host ? "HOST" : "JOIN", SYS_isPAL() ? "PAL" : "NTSC");
+    snprintf(b, sizeof b, " %s %s %s", NP_VERSION, ld.host ? "HOST" : "JOIN", SYS_isPAL() ? "PAL" : "NTSC");
     rp_line(1, b);
 }
 static void rp_wait(void) { SYS_doVBlankProcess(); }
@@ -100,18 +100,18 @@ static void rp_summary(void)                           /* a link game's own page
 {
     char b[48];
     rp_line(3, " LINK PLAY REPORT");
-    const u32 s = (vtimer - ld.t0) / st_hz();
+    const u32 s = (ld.t1 - ld.t0) / st_hz();
     snprintf(b, sizeof b, " PLAYED FOR       %u:%u%u", (unsigned)(s / 60), (unsigned)(s % 60 / 10), (unsigned)(s % 10)); rp_line(5, b);
     snprintf(b, sizeof b, " DROPS            %u", (unsigned)ld.ndrop); rp_line(7, b);
     snprintf(b, sizeof b, " SLOWEST RETURN   %u FRAMES", (unsigned)ld.back); rp_line(8, b);
     snprintf(b, sizeof b, " LONGEST SILENCE  %u FRAMES (%c) OF %u", (unsigned)ld.gap, ld.gap_tag, (unsigned)LINK_TIMEOUT); rp_line(9, b);
     snprintf(b, sizeof b, " STROBE GLITCHES  %u", (unsigned)ld.glitch); rp_line(11, b);
     snprintf(b, sizeof b, " UNSTEADY DATA    %u", (unsigned)ld.unsteady); rp_line(12, b);
-    snprintf(b, sizeof b, " BAD CHECKSUMS    %u", (unsigned)md_link.frames_bad); rp_line(13, b);
+    snprintf(b, sizeof b, " BAD CHECKSUMS    %u", (unsigned)ld.bad); rp_line(13, b);
     snprintf(b, sizeof b, " PORT CHANGED     %u", (unsigned)ld.stomp); rp_line(14, b);
     snprintf(b, sizeof b, " WORK  AVERAGE    %u%%", (unsigned)ld_pct(ld.frames ? ld.work_sum / ld.frames : 0)); rp_line(16, b);
     snprintf(b, sizeof b, " WORK  BUSIEST    %u%%", (unsigned)ld_pct(ld.work_max)); rp_line(17, b);
-    snprintf(b, sizeof b, " OUT OF STEP      %u", (unsigned)md_net.desyncs); rp_line(18, b);
+    snprintf(b, sizeof b, " OUT OF STEP      %u", (unsigned)ld.desyncs); rp_line(18, b);
 }
 static void rp_stress(void)
 {
@@ -134,6 +134,9 @@ static void rp_stress(void)
 static void dbg_report(bool st)
 {
     u8 page = 0; bool draw = TRUE;
+    const ld_t now = ld;
+    if (!st) ld = ld_last;
+    else ld.host = md_link.host;
     rp_open();
     for (;;) {
         if (draw) {
@@ -145,7 +148,7 @@ static void dbg_report(bool st)
         }
         const u16 k = rp_key();
         if (k & (K_LEFT | K_RIGHT)) { page ^= 1; draw = TRUE; }
-        if (k & (K_B | K_START)) return;
+        if (k & (K_B | K_START)) { ld = now; return; }
     }
 }
 
@@ -175,6 +178,17 @@ static void st_end_stage(void)
     r->gap = ld.gap; r->tag = ld.gap_tag; r->back = ld.back; r->noise = ld.glitch + ld.unsteady; r->stomp = ld.stomp;
     r->moves = t ? (md_link.moves - st_moves0) * st_hz() / t : 0;
     r->bad = (u16)(md_link.frames_bad - st_bad0); r->drops = (u16)(ld.ndrop - st_drop0); r->wrong = st_wrong;
+}
+
+/* title.c: C on the LINK TEST screen - the last link game's report again */
+bool report_req;
+static void report_again(void)
+{
+    report_req = FALSE;
+    link_md_close();
+    if (ld_last.t1) { load_graphics(); dbg_report(FALSE); }
+    idle_frames = 0;
+    title_enter();
 }
 
 static void stress_begin(void)
@@ -267,7 +281,7 @@ static void dbg_row(void)
         if (!srunning || sdone) return;
         snprintf(b, sizeof b, " %u/%u %-11s WK%3u%% GAP%2u DR%u", (unsigned)(sstage + 1), (unsigned)ST_N, ST[sstage].name, (unsigned)ld_pct(ld.work), (unsigned)ld.gap, (unsigned)ld.ndrop);
     } else if (netplay) {
-        snprintf(b, sizeof b, " %s WK%3u%% GAP%2u%c NOI%-3u BAD%-2u DR%u", net_over ? "LOST" : link_connected(&md_link) ? "LINK" : "DOWN", (unsigned)ld_pct(ld.work), (unsigned)ld.gap, ld.gap_tag,
+        snprintf(b, sizeof b, " %s WK%3u%% GAP%2u%c NOI%-3u BAD%-2u DR%u", net_over ? (md_net.lost ? "LOST" : "QUIT") : link_connected(&md_link) ? "LINK" : "DOWN", (unsigned)ld_pct(ld.work), (unsigned)ld.gap, ld.gap_tag,
                  (unsigned)(ld.glitch + ld.unsteady), (unsigned)md_link.frames_bad, (unsigned)ld.ndrop);
     } else return;
     hud_text(0, HUD_BAR + 1, 40, b, PAL2);
