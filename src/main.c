@@ -1653,6 +1653,12 @@ static void demo_forget(void)
         if (sctx.profile[i] >= 0) memcpy(&save.prof[sctx.profile[i]], &demo_snap[i], sizeof(profile_t));
 }
 
+/* a finished demo game is saved only when a real (CPU) save played in it: made-up CPUs leave nothing */
+static void demo_save(void)
+{
+    for (int i = 0; i < GM_MAX_PLAYERS; i++) if (sctx.profile[i] >= 0) { save_write(&save); return; }
+}
+
 static void demo_next(void)                            /* a new random game */
 {
     demo_pick(&save, &demo_rng, demo_last_mode, &demo_g);
@@ -1674,7 +1680,7 @@ static void demo_begin(void)
 static void demo_end(void)
 {
     demo_forget();
-    if (game_phase(&game) == PHASE_FRAME_OVER) save_write(&save);   /* a finished demo game's statistics */
+    if (game_phase(&game) == PHASE_FRAME_OVER) demo_save();   /* a finished demo game's statistics */
     demo = FALSE;
     paused = FALSE; start_held = 0;
     app = APP_SETUP;
@@ -1689,7 +1695,7 @@ static void demo_end(void)
 static void demo_tick(void)
 {
     if (game_phase(&game) == PHASE_FRAME_OVER) {
-        if (++demo_wait >= demo_secs(DEMO_RESULT_SECONDS)) { save_write(&save); demo_next(); }   /* its stats */
+        if (++demo_wait >= demo_secs(DEMO_RESULT_SECONDS)) { demo_save(); demo_next(); }   /* its stats */
     } else if (++demo_frames >= demo_secs(DEMO_GAME_MAX_SECONDS)) {
         demo_forget();
         demo_next();

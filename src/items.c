@@ -6,6 +6,7 @@ static item_t dir[ITEM_MAX];
 static int n_items;
 static bool ok;
 static uint16_t used, end;                 /* store bytes in use (from ITEM_SRAM_BASE); the store's end */
+static uint8_t size_code;                  /* the SRAM size found once and kept in the header: 1 16 KB, 2 32 KB */
 
 #define HDR 8
 
@@ -37,7 +38,7 @@ static bool distinct(uint16_t top, const uint16_t *below, int nb)
 
 static void write_header(void)
 {
-    const uint8_t h[HDR] = { 'N', 'P', 'I', 1, (uint8_t)n_items, 0, (uint8_t)(used >> 8), (uint8_t)used };
+    const uint8_t h[HDR] = { 'N', 'P', 'I', 1, (uint8_t)n_items, size_code, (uint8_t)(used >> 8), (uint8_t)used };
     wr(ITEM_SRAM_BASE, h, HDR);
 }
 
@@ -73,15 +74,24 @@ static void scan(void)
         n_items++;
     }
     used = off;
-    if (n_items != count || used != claimed) write_header();
+    if (n_items != count || used != claimed || h[5] != size_code) write_header();
 }
 
 bool items_open(void)
 {
     static const uint16_t low3[3] = { 0x3FF0, 0x1FF0, 0x0FF0 }, low2[2] = { 0x1FF0, 0x0FF0 };
     ok = false; n_items = 0;
-    if (distinct(0x7FF0, low3, 3)) end = 0x8000;           /* 32 KB: 24 KB of items */
-    else if (distinct(0x3FF0, low2, 2)) end = 0x4000;      /* 16 KB: 8 KB */
+    /* the size was found before and kept in the store's header: no test writes at power-on. (On an 8 KB
+       SRAM 0x2000 repeats bank 0, which starts with the save's own magic, never this header.) */
+    uint8_t h[HDR];
+    rd(ITEM_SRAM_BASE, h, HDR);
+    if (h[0] == 'N' && h[1] == 'P' && h[2] == 'I' && h[3] == 1 && (h[5] == 1 || h[5] == 2)) {
+        size_code = h[5]; end = size_code == 2 ? 0x8000 : 0x4000;
+        ok = true; scan();
+        return true;
+    }
+    if (distinct(0x7FF0, low3, 3)) { end = 0x8000; size_code = 2; }   /* 32 KB: 24 KB of items */
+    else if (distinct(0x3FF0, low2, 2)) { end = 0x4000; size_code = 1; }   /* 16 KB: 8 KB */
     else return false;                                     /* 8 KB: the saves fill it */
     ok = true;
     scan();
@@ -256,9 +266,42 @@ static void name_of(const rewards_t *r, uint8_t slot, char *out)
     out[n] = 0;
 }
 
+#define IMG_PIECE 40
+
+void rewards_restore_answer(rewards_t *r, uint8_t ro)
+{
+    r->restore_ready = false;
+    r->reply[0] = 'O'; r->reply[1] = ro; r->reply_n = 2;
+    say(ro == RO_DONE ? "BACKUP RESTORED" : "NOT USED - YOUR SAVES ARE KEPT");
+}
+
 static void got(rewards_t *r, const uint8_t *p, int n)
 {
     switch (p[0]) {
+    case 'L': {                                    /* a backup coming back */
+        if (n < 6 || p[1] != 1 || r->state < RW_WAIT) return;
+        r->rs_len = (uint16_t)(p[2] << 8 | p[3]); r->rs_sum = (uint16_t)(p[4] << 8 | p[5]); r->rs_got = 0;
+        r->restore_ready = false;
+        r->rs_on = r->rs_len == sizeof(save_t);
+        if (r->rs_on) { save_restore_buffer(); say("A BACKUP IS ARRIVING..."); }
+        else { r->reply[0] = 'O'; r->reply[1] = RO_BAD; r->reply_n = 2; say("BACKUP FROM ANOTHER VERSION"); }
+        break; }
+    case 'M': {
+        if (!r->rs_on || n < 4) return;
+        const uint16_t off = (uint16_t)(p[1] << 8 | p[2]), k = (uint16_t)(n - 3);
+        if (off != r->rs_got || off + k > r->rs_len) { r->rs_on = false; return; }
+        memcpy(save_restore_buffer() + off, p + 3, k);
+        r->rs_got = (uint16_t)(r->rs_got + k);
+        break; }
+    case 'N': {
+        if (!r->rs_on) return;
+        r->rs_on = false;
+        const bool good = r->rs_got == r->rs_len && items_fletcher(save_restore_buffer(), r->rs_len) == r->rs_sum &&
+                          save_restore_check();
+        r->restore_ready = good;
+        r->reply[0] = 'O'; r->reply[1] = good ? RO_ARRIVED : RO_BAD; r->reply_n = 2;
+        say(good ? "A BACKUP ARRIVED: PRESS A" : "THE BACKUP ARRIVED DAMAGED");
+        break; }
     case 'I': {
         if (n < 6) return;
         r->in_id = p[1]; r->in_type = p[2]; r->in_slot = p[3];
@@ -328,11 +371,37 @@ void rewards_poll(rewards_t *r)
     case RW_SAVES:
         while (r->next < NUM_PROFILES && !r->sv->prof[r->next].used) r->next++;
         if (r->next >= NUM_PROFILES) {
-            const uint8_t z = 'Z';
-            if (r->send(r->ctx, &z, 1)) { r->state = RW_WAIT; say("WAITING FOR YOUR REWARDS..."); }
+            r->state = RW_IMAGE; r->img_off = 0xFFFF;
+            const int b = save_newest_bank();
+            if (b < 0 || save_locked()) { r->img_off = sizeof(save_t); return; }   /* nothing saved yet: no backup */
+            r->img_bank = (uint16_t)(b * SAVE_BANK_SIZE);
+            uint16_t a = 0, c = 0;                 /* items_fletcher over the copy in SRAM, a piece at a time */
+            for (uint16_t off = 0; off < sizeof(save_t); off += IMG_PIECE) {
+                const uint16_t k = sizeof(save_t) - off < IMG_PIECE ? (uint16_t)(sizeof(save_t) - off) : IMG_PIECE;
+                np_sram_read((uint16_t)(r->img_bank + off), p, k);
+                for (uint16_t i = 0; i < k; i++) { a = (uint16_t)((a + p[i]) % 255); c = (uint16_t)((c + a) % 255); }
+            }
+            r->img_sum = (uint16_t)(c << 8 | a);
             return;
         }
         if (profile_packet(r, r->next, p) && r->send(r->ctx, p, 45)) r->next++;
+        return;
+    case RW_IMAGE:
+        if (r->img_off == 0xFFFF) {                /* the backup's size and check */
+            const uint8_t h[6] = { 'V', 1, (uint8_t)(sizeof(save_t) >> 8), (uint8_t)sizeof(save_t), (uint8_t)(r->img_sum >> 8), (uint8_t)r->img_sum };
+            if (r->send(r->ctx, h, 6)) { r->img_off = 0; say("BACKING UP YOUR SAVES..."); }
+            return;
+        }
+        if (r->img_off >= sizeof(save_t)) {
+            const uint8_t z = 'Z';
+            if (r->send(r->ctx, &z, 1)) { r->state = RW_WAIT; say("WAITING FOR YOUR REWARDS..."); }
+            return;
+        } else {
+            const uint16_t k = sizeof(save_t) - r->img_off < IMG_PIECE ? (uint16_t)(sizeof(save_t) - r->img_off) : IMG_PIECE;
+            p[0] = 'W'; p[1] = (uint8_t)(r->img_off >> 8); p[2] = (uint8_t)r->img_off;
+            np_sram_read((uint16_t)(r->img_bank + r->img_off), p + 3, k);
+            if (r->send(r->ctx, p, (uint8_t)(3 + k))) r->img_off = (uint16_t)(r->img_off + k);
+        }
         return;
     default: break;
     }

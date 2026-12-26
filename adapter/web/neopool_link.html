@@ -242,6 +242,10 @@ footer a { color: var(--chalk); }
       </div>
       <div class="note" id="giftNote" role="status"></div>
       <div id="giftSaves"></div>
+      <h3>Save backups</h3>
+      <p class="quiet">Every time the rewards window reads your saves, this page keeps a copy of them (the last 5, in this browser). Download one to keep it safe. To put one back: press <b>Send my rewards</b>, open <b>Options &gt; REWARDS</b>, wait for ALL DONE, then press <b>Restore</b>. The console asks before it changes anything (and wants the master passcode).</p>
+      <div id="bkList"></div>
+      <div class="actions"><label class="plain small rom">Load a backup file<input id="fBackup" type="file" accept=".npsave,application/json"></label></div>
     </section>
 
     <section class="screen" id="screenSec" aria-label="Neo-Pool" hidden>
@@ -953,7 +957,26 @@ var NPL = (function () {
         this.out.push([69, p[1], sum >> 8, sum & 255]);
       } else this.done(p[2] === 1 ? "had" : p[2] === 2 ? "full" : "bad");
     } else if (t === "K" && this.cur && p[1] === this.cur.it.id) this.done(p[2] === 0 ? "new" : p[2] === 1 ? "bad" : "full");
+    /* the save backup (src/items.h): the whole save as it is on the cartridge, kept by the page */
+    else if (t === "V" && p.length >= 6 && p[1] === 1) { this.img = new Uint8Array((p[2] << 8) | p[3]); this.imgSum = (p[4] << 8) | p[5]; this.imgGot = 0; }
+    else if (t === "W" && this.img && p.length > 3) {
+      var at = (p[1] << 8) | p[2], piece = p.subarray(3);
+      if (at === this.imgGot && at + piece.length <= this.img.length) {
+        this.img.set(piece, at); this.imgGot += piece.length;
+        if (this.imgGot === this.img.length) {
+          if (fletcher(this.img) === this.imgSum) this.backup = { data: this.img, names: this.saves.map(function (sv) { return sv.name; }) };
+          this.img = null;
+        }
+      }
+    } else if (t === "O") this.restoreAns = p[1];   /* 1 arrived, 0 restored, 2 turned down, 3 damaged / another version */
     return this.take();
+  };
+  GiftProto.prototype.restore = function (d) {
+    var sum = fletcher(d), out = [[76, 1, d.length >> 8, d.length & 255, sum >> 8, sum & 255]];
+    for (var off = 0; off < d.length; off += 44) out.push([77, off >> 8, off & 255].concat(Array.from(d.subarray(off, off + 44))));
+    out.push([78]);
+    this.restoreAns = -1;
+    return out.map(function (a) { return new Uint8Array(a); });
   };
   GiftProto.prototype.done = function (how) {
     var sv = this.cur.sv; sv.got = sv.got || {}; sv.got[this.cur.it.id] = how;
@@ -1069,8 +1092,10 @@ var NPL = (function () {
     var self = this;
     this.linked = true; this.active = this.clock();
     this.proto.got(new Uint8Array(p)).forEach(function (pk) { self.queue(pk); });
+    if (this.proto.backup && !this.proto.backupSeen) { this.proto.backupSeen = true; if (this.o.onbackup) this.o.onbackup(this.proto.backup); }
     this.onchange();
   };
+  Gift.prototype.restore = function (d) { var self = this; this.active = this.clock(); this.proto.restore(d).forEach(function (pk) { self.queue(pk); }); };
   Gift.prototype.tick = function (now) {
     if (this.active && now - this.active >= this.idleMs) { var f = this.onidle; this.stop(); f(); return; }
     if (!this.connected) return;
@@ -1800,6 +1825,10 @@ var AdapterBook = function (o) {
     else if (!gift.linked) giftNote("Ready: " + where + ", open Options > REWARDS." + closes);
     else if (pr.state === "done") giftNote((pr.news.filter(function (n) { return n.how === "new"; }).length ? "All sent. Choose them in the game: a save > MY ITEMS." : "Nothing new this time. Keep playing!") + closes);
     else giftNote(pr.cur ? "Sending " + pr.cur.it.name + " to " + pr.cur.sv.name + "..." : "Reading your saves...");
+    if (pr.restoreAns === 1) giftNote("The backup is on the console: press A there to look at it, then YES and the master passcode.");
+    else if (pr.restoreAns === 0) giftNote("Backup restored on the console.");
+    else if (pr.restoreAns === 2) giftNote("The console turned the backup down: its saves are unchanged.");
+    else if (pr.restoreAns === 3) giftNote("The console couldn't use that backup (damaged, or from another version of the game).", true);
     if (pr.state === "hello") return;
     if (pr.saves.length && !pr.storeOk) giftNote("This cartridge has no room for items (its save memory is 8 KB).", true);
     pr.saves.forEach(function (sv) {
@@ -1820,12 +1849,58 @@ var AdapterBook = function (o) {
     clearInterval(giftTick); giftTick = null;
     $("bGift").hidden = false; $("bGiftStop").hidden = true;
   }
+  /* ---- save backups (the rewards window brings one each time) ---- */
+  function toB64(u) { var s = ""; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s); }
+  function fromB64(t) { var b = atob(t), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  function backups() { try { var b = JSON.parse(store.get("backups", "[]")); return Array.isArray(b) ? b : []; } catch (x) { return []; } }
+  function keepBackup(rec) {
+    var list = backups().filter(function (b) { return b.data !== rec.data; });   /* the same saves again: just newer */
+    list.unshift(rec); store.set("backups", JSON.stringify(list.slice(0, 5))); bkRender();
+  }
+  function bkWhen(t) { var d = new Date(t); return d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+  function bkRender() {
+    var box = $("bkList"); box.textContent = "";
+    var list = backups();
+    if (!list.length) { box.appendChild(el("p", "quiet", "No backups yet.")); return; }
+    list.forEach(function (b) {
+      var row = el("div", "rsave", bkWhen(b.t) + " - " + (b.names && b.names.length ? b.names.join(", ") : "no saves") + " ");
+      var dl = el("button", "plain small", "Download"); dl.type = "button";
+      dl.onclick = function () {
+        var d = new Date(b.t), p2 = function (n) { return ("0" + n).slice(-2); };
+        var name = "neopool-saves-" + d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes()) + ".npsave";
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([JSON.stringify({ npsave: 1, t: b.t, names: b.names, data: b.data })], { type: "application/json" }));
+        a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      };
+      var rs = el("button", "plain small", "Restore"); rs.type = "button";
+      rs.onclick = function () {
+        if (!gift || !gift.linked || gift.proto.state !== "done") { giftNote("To restore: press Send my rewards, open Options > REWARDS on the console, wait for ALL DONE, then press Restore again.", true); return; }
+        if (!confirm("Send the backup from " + bkWhen(b.t) + " to the console? It replaces the saves on the cartridge once you say YES there.")) return;
+        gift.restore(fromB64(b.data));
+        giftNote("Sending the backup... On the console press A to look at it, then YES and the master passcode.");
+      };
+      row.appendChild(dl); row.appendChild(rs); box.appendChild(row);
+    });
+  }
+  $("fBackup").onchange = function () {
+    var f = this.files && this.files[0]; if (!f) return;
+    f.text().then(function (t) {
+      var j = JSON.parse(t);
+      if (!j || j.npsave !== 1 || typeof j.data !== "string" || fromB64(j.data).length < 100) throw 0;
+      keepBackup({ t: j.t || Date.now(), names: Array.isArray(j.names) ? j.names.map(String) : [], data: j.data });
+      giftNote("Backup loaded: it's at the top of the list.");
+    }).catch(function () { giftNote("That isn't a Neo-Pool save backup.", true); });
+  };
+  bkRender();
+
   $("bGift").onclick = function () {
     if (lobby && lobby.room) { giftNote("End your pairing first (step 2): the adapter can only be in one place.", true); return; }
     if (!window.NPL_ITEMS) { giftNote("Couldn't load npl_items.js next to this page.", true); return; }
     giftStop();
     gift = new NPL.Gift({ WebSocket: WebSocket, url: NPL.BROKERS[brokerKey].wss, aid: lobbyAid(), akey: keyOf(lobbyAid()), catalog: window.NPL_ITEMS,
-                          extra: extraItems(), onchange: giftRender, onidle: function () {
+                          extra: extraItems(), onchange: giftRender,
+                          onbackup: function (b) { keepBackup({ t: Date.now(), names: b.names, data: toB64(b.data) }); },
+                          onidle: function () {
                             giftStop();
                             giftNote("The rewards window closed after 3 minutes with nothing sent, and your adapter is free again. " +
                                      "Press Send my rewards when your console is on Options > REWARDS.");

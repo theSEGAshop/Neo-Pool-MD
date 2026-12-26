@@ -6,7 +6,8 @@
 #include <string.h>
 static uint8_t mem[0x8000]; static uint16_t mask = 0x7FFF;
 void np_sram_read(uint16_t off, uint8_t *dst, uint16_t n) { for (uint16_t i = 0; i < n; i++) dst[i] = mem[(off + i) & mask]; }
-void np_sram_write(uint16_t off, const uint8_t *src, uint16_t n) { for (uint16_t i = 0; i < n; i++) mem[(off + i) & mask] = src[i]; }
+static int writes;
+void np_sram_write(uint16_t off, const uint8_t *src, uint16_t n) { writes++; for (uint16_t i = 0; i < n; i++) mem[(off + i) & mask] = src[i]; }
 static int fails, checks;
 #define CHECK(c, m) do { checks++; if (!(c)) { fails++; printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
 
@@ -31,6 +32,12 @@ int main(void)
     CHECK(bad == 0, "16 KB: the saves untouched");
     mask = 0x7FFF; memset(mem, 0, sizeof mem);
     CHECK(items_open() && items_free() > 24000, "32 KB: 24 KB of items");
+    writes = 0;
+    CHECK(items_open() && items_free() > 24000 && writes == 0, "32 KB again: the size is remembered, nothing written at power-on");
+    mask = 0x3FFF; memset(mem, 0x22, sizeof mem); items_open();
+    writes = 0;
+    CHECK(items_open() && items_free() < 8192 && writes == 0, "16 KB again: nothing written");
+    mask = 0x7FFF; memset(mem, 0, sizeof mem); items_open();
 
     uint8_t a[1000], b[3000], buf[3072];
     for (int i = 0; i < 1000; i++) a[i] = (uint8_t)(i * 7);

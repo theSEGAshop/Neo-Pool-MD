@@ -78,6 +78,91 @@ int main(void)
         memset(sram, 0xFF, sizeof sram); save_load(&L);
     }
 
+    /* ---- protection and recovery (2026-12-18) ---- */
+    {
+        const uint8_t code[4] = { PB_UP, PB_UP, PB_A, PB_C };
+        static uint8_t snap[0x2000];
+        memset(sram, 0xFF, sizeof sram);
+        CHECK(!save_load(&L) && save_status() == SL_NEW && !save_locked(), "blank SRAM: a new cartridge, saves allowed");
+        save_defaults(&S);
+        profile_create(&S, 0, "DANIEL", PK_PERSON, 0, code, 4);
+        profile_create(&S, 2, "ROBO", PK_CPU, 1, code, 4);
+        S.prof[0].shots = 50;
+        CHECK(save_write(&S) && save_write(&S), "two saves");     /* the second: nothing changed */
+        memcpy(snap, sram, sizeof snap);
+        const uint16_t seq = S.seq;
+        save_flash = 0;
+        CHECK(save_write(&S) && memcmp(snap, sram, sizeof snap) == 0 && S.seq == seq && !save_flash,
+              "nothing changed: nothing written, no SAVING...");
+        S.prof[0].shots = 60;
+        CHECK(save_write(&S) && memcmp(snap, sram, sizeof snap) != 0 && save_flash, "a change is written");
+        S.prof[0].shots = 70;
+        CHECK(save_write(&S), "and another (both banks good)");
+        CHECK(save_load(&L) && L.prof[0].shots == 70 && save_status() == SL_OK, "newest is 70");
+
+        /* the older copy taken back */
+        bank_info_t b0, b1;
+        save_bank_info(0, &b0); save_bank_info(1, &b1);
+        CHECK(b0.state == BK_GOOD && b1.state == BK_GOOD && b0.saves == 2 && b1.saves == 2 && b0.newest != b1.newest,
+              "both copies good, one is in use");
+        const int older = b0.newest ? 1 : 0;
+        CHECK(save_take_bank(&S, older) && S.prof[0].shots == 60, "older copy taken: 60");
+        CHECK(save_write(&S) && save_load(&L) && L.prof[0].shots == 60, "it is the one loaded next time");
+
+        /* both copies damaged: kept, nothing written, salvage */
+        memcpy(&L, &S, sizeof L);
+        L.prof[2].name[0] = 1;                          /* this save's name is unreadable */
+        L.prof[0].shots = 99;                           /* checksum now wrong */
+        memcpy(sram, &L, sizeof L); memcpy(sram + SAVE_BANK_SIZE, &L, sizeof L);
+        sram[100] ^= 0x55; sram[SAVE_BANK_SIZE + 100] ^= 0x55;
+        memcpy(snap, sram, sizeof snap);
+        CHECK(!save_load(&S) && save_status() == SL_DAMAGED && save_locked() && save_count(&S) == 0,
+              "unreadable saves: defaults in memory, locked");
+        S.prof[0].shots = 1; profile_create(&S, 1, "X", PK_PERSON, 0, code, 4);
+        CHECK(!save_write(&S) && memcmp(snap, sram, sizeof snap) == 0, "locked: no write over them (the old wipe)");
+        save_bank_info(0, &b0);
+        CHECK(b0.state == BK_DAMAGED && b0.saves == 1 && memcmp(b0.names[0], "DANIEL", 6) == 0, "damaged copy: 1 save readable");
+        CHECK(save_take_bank(&S, 0) && S.prof[0].used && !S.prof[2].used && S.master == 0 && S.seat_profile[0] == 0xFF,
+              "salvaged: DANIEL kept, the bad save dropped");
+        CHECK(!save_locked() && save_write(&S) && save_load(&L) && L.prof[0].used && save_status() == SL_OK,
+              "salvaged saves written and read back");
+
+        /* junk: locked until START FRESH */
+        for (int i = 0; i < 0x2000; i++) sram[i] = (uint8_t)(i * 37 + 11);
+        CHECK(!save_load(&S) && save_locked(), "junk in SRAM: locked");
+        save_bank_info(1, &b1);
+        CHECK(b1.state == BK_JUNK && !b1.saves, "junk: nothing to take");
+        CHECK(!save_take_bank(&S, 1), "junk can't be taken");
+        save_unlock();
+        CHECK(save_write(&S) && save_load(&L), "start fresh: writes again");
+
+        /* other version: also left alone until the player chooses */
+        save_t o = L; o.version = SAVE_VERSION + 1; o.checksum = save_checksum(&o);
+        memcpy(sram, &o, sizeof o); memcpy(sram + SAVE_BANK_SIZE, &o, sizeof o);
+        CHECK(!save_load(&S) && save_locked(), "another version's saves: locked");
+        save_bank_info(0, &b0);
+        CHECK(b0.state == BK_OLD, "reported as another version");
+        save_unlock();
+
+        /* a backup coming back from the link page */
+        memset(sram, 0xFF, sizeof sram); save_load(&S);
+        save_defaults(&S); profile_create(&S, 4, "KEEP", PK_PERSON, 0, code, 4); S.prof[4].shots = 777; S.seq = 40;
+        S.magic = SAVE_MAGIC; S.version = SAVE_VERSION; S.size = sizeof S; S.checksum = save_checksum(&S);
+        save_t img = S;
+        save_defaults(&S); profile_create(&S, 0, "NOW", PK_PERSON, 0, code, 4); save_write(&S);
+        uint8_t *buf = save_restore_buffer();
+        memcpy(buf, &img, sizeof img); buf[200] ^= 1;
+        CHECK(!save_restore_check() && !save_restore_image(), "a damaged backup is refused");
+        memcpy(save_restore_buffer(), &img, sizeof img);
+        CHECK(save_restore_check() && save_restore_image() && save_restore_image()->prof[4].shots == 777, "a good backup is shown");
+        CHECK(save_restore_take(&S) && S.prof[4].shots == 777 && !S.prof[0].used, "taken");
+        CHECK(save_write(&S) && save_load(&L) && L.prof[4].shots == 777 && !L.prof[0].used, "restored for good");
+        memcpy(save_restore_buffer(), &img, sizeof img); save_restore_check();
+        save_write(&L); L.prof[4].shots++; save_write(&L);   /* a write in between reuses the buffer */
+        CHECK(!save_restore_take(&S), "a stale backup buffer isn't taken");
+        memset(sram, 0xFF, sizeof sram); save_load(&L);
+    }
+
     /* ten saves, the master, passcodes */
     {
         save_defaults(&S);

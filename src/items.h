@@ -73,7 +73,12 @@ uint16_t items_fletcher(const uint8_t *p, uint16_t n);
 void items_stats(const save_t *sv, uint8_t slot, uint16_t out[ITEM_STATS]);
 
 /* ---- the transfer (Options > REWARDS) ---- */
-enum { RW_HELLO, RW_SAVES, RW_WAIT, RW_DONE };
+enum { RW_HELLO, RW_SAVES, RW_IMAGE, RW_WAIT, RW_DONE };
+/* the save backup: after the saves' stats the console sends the newest copy of the whole save as it is in
+   SRAM ('V' size/sum, 'W' pieces) for the page to keep; the page can send one back ('L', 'M', 'N'), which
+   waits for the player (title.c: A to look, then YES and the master passcode) and is answered with 'O':
+   1 arrived, 0 restored, 2 turned down, 3 arrived damaged / another version */
+enum { RO_DONE, RO_ARRIVED, RO_NO, RO_BAD };
 typedef struct {
     bool (*send)(void *ctx, const uint8_t *p, uint8_t n);   /* false: busy, try again */
     int  (*recv)(void *ctx, uint8_t *p);                    /* a packet's length, -1 none */
@@ -83,10 +88,14 @@ typedef struct {
     uint8_t  in_id, in_type, in_slot; uint16_t in_len, in_got; char in_name[ITEM_NAME + 1];
     uint8_t  reply[4], reply_n;
     uint8_t  kept, had;                   /* items this session: new / already there */
+    uint16_t img_off, img_sum, img_bank;  /* the backup going out */
+    uint16_t rs_len, rs_got, rs_sum;      /* a backup coming in */
+    bool     rs_on, restore_ready;        /* receiving one; a good one waits for the player */
     char     msg[41]; uint16_t serial;   /* the latest news for the screen */
 } rewards_t;
 void rewards_begin(rewards_t *r, save_t *sv, bool (*send)(void *, const uint8_t *, uint8_t),
                    int (*recv)(void *, uint8_t *), void *ctx);
 void rewards_poll(rewards_t *r);          /* every frame while linked */
+void rewards_restore_answer(rewards_t *r, uint8_t ro);   /* the player's answer to a backup (RO_DONE / RO_NO) */
 
 #endif

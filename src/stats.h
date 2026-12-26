@@ -90,7 +90,30 @@ void np_sram_write(uint16_t off, const uint8_t *src, uint16_t n);
 
 void save_defaults(save_t *s);
 bool save_load(save_t *s);            /* false: no good copy (defaults loaded) */
-bool save_write(save_t *s);           /* bumps seq, writes the older bank, verifies */
+bool save_write(save_t *s);           /* bumps seq, writes the older bank, verifies; nothing changed: no write
+                                         (true); refused (false) while save_locked() */
+/* what save_load found: SL_OK a good copy, SL_NEW nothing at all (a new cartridge), SL_DAMAGED something
+   that couldn't be read (left alone: save_write refuses until save_unlock or a recovery) */
+enum { SL_OK, SL_NEW, SL_DAMAGED };
+uint8_t save_status(void);
+int  save_newest_bank(void);          /* the bank holding the newest good copy, -1 none written yet */
+bool save_locked(void);
+void save_unlock(void);               /* start fresh over saves that couldn't be read */
+/* each bank (0, 1) as it is in SRAM, for Options > Memory > RECOVER SAVES */
+enum { BK_EMPTY, BK_GOOD, BK_DAMAGED, BK_OLD, BK_JUNK };   /* BK_OLD: another version of the game's */
+typedef struct {
+    uint8_t  state, saves, newest;    /* newest: the copy the game is using */
+    uint16_t seq;
+    uint8_t  slot[NUM_PROFILES];
+    char     names[NUM_PROFILES][NAME_LEN + 1];   /* the saves that can be taken back */
+} bank_info_t;
+void save_bank_info(int bank, bank_info_t *out);
+bool save_take_bank(save_t *s, int bank);   /* that copy (damaged: the saves still readable); then save_write */
+/* a whole-save backup from neo-pool-md-link coming back (items.c): fill the buffer, check, show, take */
+uint8_t *save_restore_buffer(void);   /* sizeof(save_t) bytes */
+bool save_restore_check(void);        /* a whole, good save of this version */
+const save_t *save_restore_image(void);   /* the checked image, or 0 */
+bool save_restore_take(save_t *s);    /* into the game's save; then save_write */
 extern void (*save_before_write)(save_t *s);   /* the front end's last word before a write (the tournament) */
 extern uint16_t save_flash;           /* frames left to show SAVING... (every write sets it; the main loop counts down) */
 #define SAVE_FLASH_FRAMES 60

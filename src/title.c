@@ -28,8 +28,10 @@ static bool ring_on;
 static bool panel_tall;               /* the stats/name screens' taller panel is drawn (set_panel) */
 typedef enum { TS_MENU, TS_PLAYERS, TS_STATS, TS_NAME, TS_OPTIONS, TS_MUSIC, TS_LIBRARY, TS_GENRE,
                TS_NEW, TS_PASS, TS_EDIT, TS_MEMORY, TS_DELETE, TS_SURE, TS_LINK, TS_NET, TS_INTRO,
-               TS_REWARDS, TS_ITEMS, TS_TSETUP, TS_TTABLE } tscreen_t;
+               TS_REWARDS, TS_ITEMS, TS_TSETUP, TS_TTABLE, TS_SAVEBAD, TS_RECOVER } tscreen_t;
 static tscreen_t screen;
+static u8 bad_row;                    /* SAVES COULDN'T BE READ: the row chosen, and what TRY AGAIN said */
+static const char *bad_msg;
 
 static s16 ring_x[NUM_RING], ring_y[NUM_RING];
 static u16 t_bg, t_font, t_ball, t_logo[2];
@@ -328,6 +330,7 @@ void title_enter(void)
     PAL_setColors(32, ta_pal2, 16, CPU);
     PAL_setColors(48, ta_pal3, 16, CPU);
     if (tourney.on && tourney.playing) go(TS_TTABLE);  /* back from a tournament game: its table (not at power-on) */
+    if (save_locked()) { bad_row = 0; bad_msg = 0; go(TS_SAVEBAD); }   /* saves there but unreadable: the player decides first */
 }
 
 
@@ -972,7 +975,7 @@ static u8 new_row, new_kind, new_level, edit_slot, edit_row, sure_row, sure_act,
 static u8 pass_mode, pass_n, pass_buf[PASS_MAX], pass_first[PASS_MAX], pass_first_n;
 static const char *pass_msg; static u16 pass_msg_t;
 enum { PM_EDIT, PM_SET, PM_AGAIN, PM_MASTER };        /* own code to edit; choose a code; repeat it; the master's */
-enum { SA_ERASE, SA_DELETE, SA_WIPE };
+enum { SA_ERASE, SA_DELETE, SA_WIPE, SA_RECOVER, SA_FRESH, SA_RESTORE };
 static const char PASS_SYM[8] = { ' ', 'U', 'D', 'L', 'R', 'A', 'B', 'C' };
 
 /* ---- Options > REWARDS: items from neo-pool-md-link (src/items.h). The console opens the link as JOIN;
@@ -1029,7 +1032,7 @@ static void draw_rewards(void)
     }
     for (u8 r = 17; r <= 19; r++) put_line(r, "");
     put_centre(TALL_LABEL, "CHOOSE THEM: A SAVE > MY ITEMS");
-    put_line(25, "");
+    put_line(25, rw.restore_ready ? " A SEE THE BACKUP  C TURN IT DOWN" : "");
     put_line(27, "            B BACK");
 }
 
@@ -1618,20 +1621,108 @@ static bool ttable_input(u16 pressed, save_t *sv)
     return FALSE;
 }
 
+/* ---- saves that couldn't be read at power-on, and Options > Memory > RECOVER SAVES ---- */
+static u8 rec_row;
+static bool rec_from_bad;                 /* RECOVER SAVES opened from the COULDN'T BE READ screen */
+static bank_info_t rec[2];
+
+static void rec_open(bool from_bad)
+{
+    save_bank_info(0, &rec[0]); save_bank_info(1, &rec[1]);
+    rec_from_bad = from_bad;
+    rec_row = rec[0].newest || (rec[0].state != BK_GOOD && rec[1].state == BK_GOOD) ? 1 : 0;   /* the other copy first */
+    if (rec[rec_row].state != BK_GOOD && rec[rec_row].state != BK_DAMAGED && (rec[!rec_row].state == BK_GOOD || rec[!rec_row].state == BK_DAMAGED)) rec_row ^= 1;
+    go(TS_RECOVER);
+}
+
+static bool rec_takeable(u8 b) { return rec[b].saves && ((rec[b].state == BK_GOOD && !rec[b].newest) || rec[b].state == BK_DAMAGED); }
+
+/* after the save in memory was replaced (a recovered copy, a backup from the page): the rest follows it */
+static void save_replaced(save_t *sv)
+{
+    tourney = sv->tn;
+    tourney.playing = FALSE;
+    if (tourney.on && (tourney.n < 2 || tourney.n > TN_MAX || tourney.nm > TN_MATCHES || tourney.cur > tourney.nm)) tourney.on = FALSE;
+    save_write(sv);
+    music_apply();
+    stats_slot = 0;
+}
+
+static void draw_savebad(void)
+{
+    char l[48];
+    put_centre(8, "SAVES COULDN'T BE READ");
+    put_centre(9, "THE SAVE MEMORY ISN'T EMPTY,");
+    put_centre(10, "BUT IT DOESN'T CHECK OUT.");
+    put_centre_hi(11, "NOTHING WRITTEN OVER IT YET");
+    put_line(12, "");
+    static const char *const rows[3] = { "TRY AGAIN", "RECOVER SAVES", "START FRESH" };
+    for (u8 r = 0; r < 3; r++) { mini_snprintf(l, sizeof l, "        %c%s", bad_row == r ? '>' : ' ', rows[r]); put_line(13 + r, l); }
+    put_line(16, "");
+    static const char *const desc[3][2] = { { "READ THE SAVE MEMORY AGAIN", "(TRY THIS FIRST)" },
+                                            { "SEE WHAT IS IN BOTH COPIES", "AND TAKE BACK WHAT YOU CAN" },
+                                            { "NEW SAVES FROM NOTHING:", "THE OLD ONES ARE GONE FOR GOOD" } };
+    put_centre(17, desc[bad_row][0]); put_centre(18, desc[bad_row][1]);
+    if (bad_msg) put_centre_hi(19, bad_msg); else put_line(19, "");
+    put_centre(TALL_LABEL, "LINK PAGE BACKUP? USE REWARDS");
+    put_line(25, "UP/DOWN SELECT  A CHOOSE");
+    put_line(27, "");
+}
+
+static const char *bank_word(const bank_info_t *b)
+{
+    switch (b->state) {
+    case BK_GOOD: return b->newest ? "IN USE" : "BACKUP";
+    case BK_DAMAGED: return "DAMAGED";
+    case BK_OLD: return "OTHER VERSION";
+    case BK_JUNK: return "UNREADABLE";
+    default: return "EMPTY";
+    }
+}
+
+static void draw_recover(void)
+{
+    char l[48];
+    put_centre(8, "RECOVER SAVES");
+    for (u8 b = 0; b < 2; b++) {
+        if (rec[b].state == BK_GOOD || rec[b].state == BK_DAMAGED)
+            mini_snprintf(l, sizeof l, "    %cCOPY %c  %-13s%2d SAVE%s", rec_row == b ? '>' : ' ', 'A' + b, bank_word(&rec[b]), rec[b].saves, rec[b].saves == 1 ? "" : "S");
+        else mini_snprintf(l, sizeof l, "    %cCOPY %c  %s", rec_row == b ? '>' : ' ', 'A' + b, bank_word(&rec[b]));
+        put_line(9 + b, l);
+    }
+    put_line(11, "");
+    const bank_info_t *r = &rec[rec_row];
+    for (u8 i = 0; i < 5; i++) {                   /* the saves in that copy, two columns */
+        const u8 a = (u8)(i * 2), c = (u8)(i * 2 + 1);
+        mini_snprintf(l, sizeof l, "      %-8s      %-8s", a < r->saves ? r->names[a] : "", c < r->saves ? r->names[c] : "");
+        put_line(12 + i, l);
+    }
+    put_line(17, "");
+    const char *why = r->state == BK_GOOD ? (r->newest ? "THIS IS THE COPY IN USE NOW" : "THE SAVE BEFORE THE LAST ONE") :
+                      r->state == BK_DAMAGED ? (r->saves ? "ONLY THE SAVES SHOWN COME BACK" : "NOTHING IN IT CAN BE READ") :
+                      r->state == BK_OLD ? "FROM ANOTHER GAME VERSION" :
+                      r->state == BK_JUNK ? "NOTHING IN IT CAN BE READ" : "NOTHING HAS BEEN SAVED IN IT";
+    put_centre_hi(18, why);
+    put_centre_hi(19, rec_takeable(rec_row) ? (rec_from_bad ? "A: TAKE THIS COPY BACK" : "A TAKES IT: MASTER PASSCODE") : "");
+    put_centre(TALL_LABEL, rec_from_bad ? "" : "OPTIONS > MEMORY > RECOVER");
+    put_line(25, "UP/DOWN SELECT  A TAKE IT BACK");
+    put_line(27, "            B BACK");
+}
+
 static void draw_memory(const save_t *sv)
 {
     char l[48], nm[NAME_LEN + 1];
     put_centre(8, "MEMORY");
-    static const char *const rows[2] = { "DELETE A SAVE", "WIPE ALL SAVES" };
-    for (u8 r = 0; r < 2; r++) { mini_snprintf(l, sizeof l, "    %c%s", opt_row == r ? '>' : ' ', rows[r]); put_line(9 + r, l); }
+    static const char *const rows[3] = { "DELETE A SAVE", "WIPE ALL SAVES", "RECOVER SAVES" };
+    for (u8 r = 0; r < 3; r++) { mini_snprintf(l, sizeof l, "    %c%s", opt_row == r ? '>' : ' ', rows[r]); put_line(9 + r, l); }
     /* every row written once a frame (blanking a row and then writing it again made the text flicker) */
-    put_line(11, ""); put_line(12, ""); put_line(15, ""); put_line(18, "");
+    put_line(12, ""); put_line(15, ""); put_line(18, "");
     mini_snprintf(l, sizeof l, "%d OF %d SAVES IN USE", save_count(sv), NUM_PROFILES);
     put_centre_hi(13, l);
     if (sv->master < NUM_PROFILES) { name_of(sv, sv->master, nm); mini_snprintf(l, sizeof l, "MASTER SAVE: %s", nm); put_centre_hi(14, l); }
     else put_line(14, "");
-    put_centre_hi(16, opt_row == 0 ? "THE MASTER CAN DELETE ANY SAVE" : "EVERY SAVE AND ITS STATS");
-    put_centre_hi(17, opt_row == 0 ? "WITHOUT THAT PLAYER'S PASSCODE" : "MUSIC AND GAME RULES ARE KEPT");
+    put_centre_hi(16, opt_row == 0 ? "THE MASTER CAN DELETE ANY SAVE" : opt_row == 1 ? "EVERY SAVE AND ITS STATS" : "BOTH COPIES OF THE SAVES:");
+    put_centre_hi(17, opt_row == 0 ? "WITHOUT THAT PLAYER'S PASSCODE" : opt_row == 1 ? "MUSIC AND GAME RULES ARE KEPT" : "TAKE BACK AN EARLIER ONE");
     put_centre_hi(19, "NEEDS THE MASTER PASSCODE");
     put_centre(TALL_LABEL, "OPTIONS > MEMORY");
     put_line(25, "UP/DOWN SELECT  A CHOOSE");
@@ -1658,6 +1749,47 @@ static void draw_delete(const save_t *sv)
     put_line(27, "            B BACK");
 }
 
+/* YES on ARE YOU SURE? asks for the master's code when there is a master to ask for */
+static bool sure_needs_master(const save_t *sv)
+{
+    if (sure_act == SA_ERASE || sure_act == SA_FRESH) return FALSE;
+    if (sure_act == SA_RECOVER && save_locked()) return FALSE;   /* nothing readable to protect */
+    return sv->master < NUM_PROFILES && sv->prof[sv->master].used;
+}
+
+static void sure_back(void)               /* NO / B: where ARE YOU SURE? came from */
+{
+    switch (sure_act) {
+    case SA_ERASE: go(TS_EDIT); break;
+    case SA_DELETE: go(TS_DELETE); break;
+    case SA_RECOVER: go(TS_RECOVER); break;
+    case SA_FRESH: go(TS_SAVEBAD); break;
+    case SA_RESTORE: rewards_restore_answer(&rw, RO_NO); go(TS_REWARDS); break;
+    default: go(TS_MEMORY); break;
+    }
+}
+
+/* YES (and the master passcode where asked): do it */
+static void sure_apply(save_t *sv)
+{
+    switch (sure_act) {
+    case SA_ERASE: profile_erase(sv, edit_slot); items_drop_owner(edit_slot); save_write(sv); go(TS_STATS); return;
+    case SA_WIPE: saves_wipe(sv); items_wipe(); save_write(sv); stats_slot = 0; go(TS_MEMORY); return;
+    case SA_DELETE: profile_erase(sv, del_row); items_drop_owner(del_row); save_write(sv); stats_slot = 0; go(TS_MEMORY); return;
+    case SA_FRESH: save_unlock(); save_defaults(sv); save_replaced(sv); go(TS_MENU); return;
+    case SA_RECOVER:
+        if (save_take_bank(sv, rec_row)) { save_replaced(sv); opt_row = 2; go(rec_from_bad ? TS_MENU : TS_MEMORY); }
+        else { save_bank_info(0, &rec[0]); save_bank_info(1, &rec[1]); go(TS_RECOVER); }
+        return;
+    case SA_RESTORE:
+        if (save_restore_take(sv)) { save_replaced(sv); rewards_restore_answer(&rw, RO_DONE); }
+        else rewards_restore_answer(&rw, RO_BAD);
+        go(TS_REWARDS);
+        return;
+    default: return;
+    }
+}
+
 static void draw_sure(const save_t *sv)
 {
     char l[48], nm[NAME_LEN + 1];
@@ -1665,15 +1797,23 @@ static void draw_sure(const save_t *sv)
     /* every row written once a frame (blanking a row and then writing it again made the text flicker) */
     put_line(9, ""); put_line(10, ""); put_line(13, ""); put_line(15, ""); put_line(16, ""); put_line(18, ""); put_line(19, "");
     if (sure_act == SA_WIPE) { mini_snprintf(l, sizeof l, "WIPE ALL %d SAVES", save_count(sv)); put_centre(11, l); put_centre(12, "AND ALL THEIR STATS?"); }
-    else {
+    else if (sure_act == SA_RECOVER) {
+        mini_snprintf(l, sizeof l, "TAKE BACK COPY %c (%d SAVE%s)?", 'A' + rec_row, rec[rec_row].saves, rec[rec_row].saves == 1 ? "" : "S"); put_centre(11, l);
+        put_centre(12, save_locked() ? "IN PLACE OF THE UNREADABLE ONE" : "IN PLACE OF THE SAVES IN USE");
+    } else if (sure_act == SA_FRESH) { put_centre(11, "START FRESH WITH NO SAVES?"); put_centre(12, "THE UNREADABLE ONES ARE LOST"); }
+    else if (sure_act == SA_RESTORE) {
+        const save_t *im = save_restore_image();
+        mini_snprintf(l, sizeof l, "RESTORE THE BACKUP (%d SAVE%s)", im ? save_count(im) : 0, im && save_count(im) == 1 ? "" : "S"); put_centre(11, l);
+        put_centre(12, "IN PLACE OF THE SAVES HERE?");
+    } else {
         name_of(sv, sure_act == SA_ERASE ? edit_slot : del_row, nm);
         mini_snprintf(l, sizeof l, "%s %s", sure_act == SA_ERASE ? "ERASE" : "DELETE", nm);
         put_centre(11, l); put_centre(12, "AND ALL ITS STATS?");
     }
-    put_centre_hi(14, "THIS CANNOT BE UNDONE");
+    put_centre_hi(14, sure_act == SA_RECOVER || sure_act == SA_RESTORE ? "THE SAVES IN USE ARE REPLACED" : "THIS CANNOT BE UNDONE");
     mini_snprintf(l, sizeof l, "%cNO       %cYES", sure_row == 0 ? '>' : ' ', sure_row == 1 ? '>' : ' ');
     put_centre(17, l);
-    put_centre_hi(TALL_LABEL, sure_act == SA_ERASE ? "" : "YES ASKS FOR THE MASTER PASSCODE");
+    put_centre_hi(TALL_LABEL, sure_act == SA_ERASE || sure_act == SA_FRESH || !sure_needs_master(sv) ? "" : "YES ASKS FOR THE MASTER PASSCODE");
     put_line(25, "LEFT/RIGHT SELECT  A CHOOSE");
     put_line(27, "            B BACK");
 }
@@ -1747,9 +1887,8 @@ static void pass_done(save_t *sv)
         break;
     case PM_MASTER:
         if (sv->master < NUM_PROFILES && pass_match(&sv->prof[sv->master], pass_buf, pass_n)) {
-            if (sure_act == SA_WIPE) { saves_wipe(sv); items_wipe(); } else { profile_erase(sv, del_row); items_drop_owner(del_row); }
-            save_write(sv); sfx_ui(UI_SELECT); stats_slot = 0;
-            go(TS_MEMORY);
+            sfx_ui(UI_SELECT);
+            sure_apply(sv);
         } else { pass_say("WRONG MASTER PASSCODE"); sfx_ui(UI_CHANGE); }
         break;
     case PM_SET:
@@ -1908,6 +2047,7 @@ bool title_frame(u16 pressed, save_t *sv)
         if (pressed & (K_A | K_START)) { sfx_ui(UI_SELECT); open_name(sv, stats_slot, TRUE, new_kind == PK_CPU); }
         break;
     case TS_PASS: {
+        if (sure_act == SA_RESTORE && pass_mode == PM_MASTER) rw_frame(sv);   /* the page's link kept up meanwhile */
         const u8 k = pass_key(pressed);
         if (k && pass_n < PASS_MAX) { pass_buf[pass_n++] = k; pass_msg_t = 0; sfx_ui(UI_CHANGE); }
         if (pressed & K_START) pass_done(sv);
@@ -1928,13 +2068,37 @@ bool title_frame(u16 pressed, save_t *sv)
         }
         break; }
     case TS_MEMORY:
-        if (pressed & (K_UP | K_DOWN)) { opt_row ^= 1; sfx_ui(UI_MOVE); }
+        if (opt_row > 2) opt_row = 0;
+        if (pressed & K_UP)   { opt_row = (u8)((opt_row + 2) % 3); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { opt_row = (u8)((opt_row + 1) % 3); sfx_ui(UI_MOVE); }
         if (pressed & K_B) { sfx_ui(UI_MOVE); opt_row = 1; go(TS_OPTIONS); break; }
         if (pressed & (K_A | K_START)) {
+            if (opt_row == 2) { sfx_ui(UI_SELECT); rec_open(FALSE); break; }
             if (!save_count(sv)) { sfx_ui(UI_CHANGE); break; }
             sfx_ui(UI_SELECT);
             if (opt_row == 0) { del_row = 0; go(TS_DELETE); }
             else { sure_act = SA_WIPE; sure_row = 0; go(TS_SURE); }
+        }
+        break;
+    case TS_SAVEBAD:
+        if (pressed & K_UP)   { bad_row = (u8)((bad_row + 2) % 3); bad_msg = 0; sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { bad_row = (u8)((bad_row + 1) % 3); bad_msg = 0; sfx_ui(UI_MOVE); }
+        if (pressed & (K_A | K_START)) {
+            sfx_ui(UI_SELECT);
+            if (bad_row == 0) {
+                if (save_load(sv)) { items_open(); save_replaced(sv); go(TS_MENU); }
+                else if (!save_locked()) go(TS_MENU);     /* blank after all: nothing to keep */
+                else bad_msg = "STILL COULDN'T READ THEM";
+            } else if (bad_row == 1) rec_open(TRUE);
+            else { sure_act = SA_FRESH; sure_row = 0; go(TS_SURE); }
+        }
+        break;
+    case TS_RECOVER:
+        if (pressed & (K_UP | K_DOWN)) { rec_row ^= 1; sfx_ui(UI_MOVE); }
+        if (pressed & K_B) { sfx_ui(UI_MOVE); if (rec_from_bad) go(TS_SAVEBAD); else { opt_row = 2; go(TS_MEMORY); } break; }
+        if (pressed & (K_A | K_START)) {
+            if (!rec_takeable(rec_row)) { sfx_ui(UI_CHANGE); break; }
+            sure_act = SA_RECOVER; sure_row = 0; sfx_ui(UI_SELECT); go(TS_SURE);
         }
         break;
     case TS_DELETE:
@@ -1947,15 +2111,15 @@ bool title_frame(u16 pressed, save_t *sv)
         }
         break;
     case TS_SURE:
+        if (sure_act == SA_RESTORE) rw_frame(sv);
         if (d) { sure_row ^= 1; sfx_ui(UI_MOVE); }
         if ((pressed & K_B) || ((pressed & (K_A | K_START)) && sure_row == 0)) {
-            sfx_ui(UI_MOVE); go(sure_act == SA_ERASE ? TS_EDIT : sure_act == SA_DELETE ? TS_DELETE : TS_MEMORY); break;
+            sfx_ui(UI_MOVE); sure_back(); break;
         }
         if (pressed & (K_A | K_START)) {
             sfx_ui(UI_SELECT);
-            if (sure_act == SA_ERASE) {                    /* your own save: your passcode was given to get here */
-                profile_erase(sv, edit_slot); items_drop_owner(edit_slot); save_write(sv); go(TS_STATS);
-            } else pass_start(PM_MASTER);
+            /* erase: your own save, your passcode was given to get here; start fresh: nothing to protect */
+            if (sure_needs_master(sv)) pass_start(PM_MASTER); else sure_apply(sv);
         }
         break;
     case TS_OPTIONS:
@@ -1975,7 +2139,12 @@ bool title_frame(u16 pressed, save_t *sv)
         }
         break;
     case TS_REWARDS:
-        if (pressed & K_B) { link_md_close(); sfx_ui(UI_MOVE); opt_row = OR_REWARDS; go(TS_OPTIONS); break; }
+        if (pressed & K_B) {
+            if (rw.restore_ready) rewards_restore_answer(&rw, RO_NO);
+            link_md_close(); sfx_ui(UI_MOVE); opt_row = OR_REWARDS; go(TS_OPTIONS); break;
+        }
+        if (rw.restore_ready && (pressed & (K_A | K_START)) && save_restore_image()) { sure_act = SA_RESTORE; sure_row = 0; sfx_ui(UI_SELECT); go(TS_SURE); break; }
+        if (rw.restore_ready && (pressed & K_C)) { rewards_restore_answer(&rw, RO_NO); sfx_ui(UI_MOVE); }
         rw_frame(sv);
         break;
     case TS_ITEMS: {
@@ -2086,6 +2255,8 @@ bool title_frame(u16 pressed, save_t *sv)
     case TS_NET: draw_lobby(sv); break;
     case TS_TSETUP: draw_tsetup(sv); break;
     case TS_TTABLE: draw_ttable(sv); break;
+    case TS_SAVEBAD: draw_savebad(); break;
+    case TS_RECOVER: draw_recover(); break;
     default: draw_name(); break;
     }
     return FALSE;

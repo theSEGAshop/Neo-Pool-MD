@@ -122,7 +122,20 @@ Changes are saved when you leave the screen.
 - DELETE A SAVE: Delete any save except the master save.
 - WIPE ALL SAVES: Delete all saves.
 
-Both options require confirmation (ARE YOU SURE?) followed by the master's passcode.
+- RECOVER SAVES: The game keeps two copies of the saves on the cartridge, the newest and the one before it. This screen shows both copies (IN USE, BACKUP, DAMAGED, EMPTY, OTHER VERSION or UNREADABLE) and the saves in each, and can take back the older copy, or the saves still readable in a damaged one.
+
+All three options require confirmation (ARE YOU SURE?) followed by the master's passcode.
+
+#### Saves that couldn't be read
+If the save memory has something in it at power-on but neither copy checks out, the game says SAVES COULDN'T BE READ and writes nothing over them until you choose:
+- TRY AGAIN: read the save memory again.
+- RECOVER SAVES: the RECOVER SAVES screen above (no passcode needed, as nothing readable is there to protect).
+- START FRESH: new saves from nothing (the old ones are gone).
+
+The game only writes the save when something in it has changed, and the idle demo only saves when a real CPU save played in its game.
+
+#### Save backups on the link page
+Every time Options > REWARDS talks to neo-pool-md-link, the page also takes a copy of the whole save (it keeps the last 5 in that browser). **Download** keeps one as a `.npsave` file and **Load a backup file** brings one back. To restore: press **Send my rewards**, open Options > REWARDS, wait for ALL DONE, then press **Restore** on the page. The console shows the backup (A), asks ARE YOU SURE? and wants the master's passcode; C turns it down.
 
 
 ### 4. Controller (Pad) Setup
