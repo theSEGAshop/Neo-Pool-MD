@@ -33,7 +33,17 @@ typedef char fx_needs_32bit_int[sizeof(int) >= 4 ? 1 : -1];
 /* The 68000 has only a 16x16 -> 32 multiply, so a 64-bit multiply (what ((int64_t)a * b) compiles to)
  * goes through a slow library routine of many multiplies. This builds the same result, floor(a*b / 65536),
  * from 16x16 multiplies on the magnitudes (the casts let the compiler emit a single MULU.W each). */
+#ifdef __m68k__
+/* said outright, because the compiler turned a good many of them back into calls to its 32-bit multiply routine */
+static inline uint32_t fx_mulu16(uint32_t p, uint16_t q)
+{
+    __asm__("mulu.w %1,%0" : "+d"(p) : "d"(q) : "cc");
+    return p;
+}
+#define FX_MULU(p, q) (__builtin_constant_p(p) && __builtin_constant_p(q) ? (uint32_t)(uint16_t)(p) * (uint32_t)(uint16_t)(q) : fx_mulu16((p), (uint16_t)(q)))
+#else
 #define FX_MULU(p, q) ((uint32_t)(uint16_t)(p) * (uint32_t)(uint16_t)(q))
+#endif
 static inline fx fx_mul(fx a, fx b)
 {
     uint32_t ua = a < 0 ? 0u - (uint32_t)a : (uint32_t)a;

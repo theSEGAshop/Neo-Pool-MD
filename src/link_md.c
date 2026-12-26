@@ -5,6 +5,7 @@
  * ever driven high. D0-D3 = bits 0-3, TR = bit 5 (our strobe), TH = bit 6 (the other console's strobe). */
 #include <genesis.h>
 #include "link_md.h"
+#include "linkdbg.h"
 
 #define P2_DATA (*(volatile u8 *)0xA10005)
 #define P2_CTRL (*(volatile u8 *)0xA1000B)
@@ -46,37 +47,46 @@ void link_md_close(void)
 
 bool link_md_active(void) { return active; }
 
-/* The link gets the rest of the frame: from the end of the frame's work to the next vblank, which is where
- * SYS_doVBlankProcess picks up. If the work finished inside the vblank that started this frame (a light screen
- * like the LINK PLAY lobby; a 50 Hz console's vblank is 89 lines, 5.7 ms, against 38 lines on 60 Hz), the link
- * gets that vblank too and then the whole display - before this, it got nothing on such frames and two PAL
- * consoles never connected. vtimer counts vblanks (SGDK's vint): one more than at our last return means this
- * is the frame right after it; more than that, the frame's work ran past a vblank, so we're in a later one
- * and simply carry on to the next vblank as before (no frame is dropped for the link). */
-static u32 idle_vt;
-static bool idle_vt_ok;
+/* The end of every frame: the link gets all the time until the next vblank, then SGDK's vblank work (DMA,
+ * palettes, pads) starts. Called instead of SYS_doVBlankProcess, which does this when the link is closed.
+ *
+ * SYS_doVBlankProcess waits for the START of a vblank: called inside one, it sits out the rest of it and the whole
+ * display after it. The link used to be serviced first, up to the vblank, and that call then cost LINK PLAY every
+ * other frame (30 a second, not 60). Worse, a frame whose work ended inside a vblank (a heavy one, such as drawing
+ * the other player's aim line) got no link time at all and then did nothing for a whole display; 30 of those in a
+ * row and the link dropped (V1.1.0 and before). So now:
+ *   - work that ends inside a vblank: the link gets the rest of it and the display after it, the time SGDK would
+ *     have spent waiting. The picture comes out exactly when it did before;
+ *   - at the vblank the work starts straight away (ON_VBLANK: we're at its start), so no frame is lost;
+ *   - the link stops a few lines early (LINK_LAST_LINE), so a move that takes long never eats into the vblank;
+ *   - a frame that ends just before the vblank leaves the link next to nothing: three of those in a row and it
+ *     gets one whole display. The link always moves, however busy the game is. */
+#define VDP_VCOUNT (*(volatile u8 *)0xC00008)
+#define LINK_LAST_LINE 208                             /* of 224 */
+#define LINK_MIN_POLLS 64
 
-/* Every frame the link also gets at least LINK_MIN_POLLS polls (about 1.5 ms), whatever the time: when a
- * frame's work runs late (a shot's physics) it can end inside a later vblank, where the loops above give the
- * link nothing - on 50 Hz, whose vblank is more than twice as long, that happened on frame after frame of a
- * shot, nothing crossed the cable for LINK_TIMEOUT frames and the link dropped. With the minimum each side
- * answers the other at least once a frame, so a slow shot slows the link down instead of cutting it. */
-#define LINK_MIN_POLLS 160
-
-void link_md_idle(void)
+void link_md_vblank(void)
 {
-    if (!active) { idle_vt_ok = FALSE; return; }
-    if (!SYS_isPAL()) {                                     /* 60 Hz (NTSC): exactly as it has always been */
-        while (!(VDP_STATUS & 8)) link_service(&md_link, 8);   /* bit 3: in vblank */
-        return;
-    }
+    static u8 thin;                                    /* frames in a row with hardly any link time */
+    if (!active) { thin = 0; SYS_doVBlankProcess(); return; }
+#ifdef NP_LINKDBG
+    ld_frame_end();
+    if (md_link.state != LK_OFF && (P2_CTRL & 0x7F) != ((md_link.low & 0x0F) | ((md_link.low & 0x10) ? 0x20 : 0))) ld.stomp++;
+#endif
     u16 polls = 0;
-    if (idle_vt_ok && vtimer == idle_vt + 1)
-        while (VDP_STATUS & 8) { link_service(&md_link, 8); polls += 8; }   /* still in this frame's own vblank */
-    while (!(VDP_STATUS & 8)) { link_service(&md_link, 8); if (polls < LINK_MIN_POLLS) polls += 8; }  /* bit 3: vblank */
-    if (polls < LINK_MIN_POLLS) link_service(&md_link, (u16)(LINK_MIN_POLLS - polls));
-    idle_vt = vtimer; idle_vt_ok = TRUE;
+    for (;;) {
+        while (VDP_STATUS & 8) { link_service(&md_link, 4); polls += 4; }          /* bit 3: in vblank */
+        while (!(VDP_STATUS & 8)) if (VDP_VCOUNT < LINK_LAST_LINE) { link_service(&md_link, 4); polls += 4; }
+        if (polls >= LINK_MIN_POLLS) { thin = 0; break; }
+        if (++thin < 3) break;
+    }
+    SYS_doVBlankProcessEx(ON_VBLANK);
+#ifdef NP_LINKDBG
+    ld_frame_start();
+#endif
 }
+
+void link_md_service(void) { if (active) link_service(&md_link, 4); }
 
 uint8_t link_md_lines(void) { return md_read(0); }
 

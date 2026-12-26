@@ -37,7 +37,11 @@ typedef struct {
     fx      want_x, want_y;              /* where the object ball should head: the pocket, or its mirror image */
 } cpu_plan_t;
 
-typedef struct { fx vx, vy, px, py, cosv; int total_px; } pot_geom_t;
+typedef struct { fx vx, vy, px, py, cosv; int total_px, clen_px, len_px; fx ap; } pot_geom_t;   /* ap: how squarely it meets the pocket */
+
+/* PRO: a shot it is weighing up */
+#define CPU_CANDS 4
+typedef struct { int8_t id, pocket; uint8_t chance; pot_geom_t g; } cpu_cand_t;
 
 /* What a CPU has learned from its tests: for each kind of shot (6 cut angles x 3 paces x 3 spins), how far
  * the object ball comes off the ghost-ball line (1/1024 radian), and how many times it has seen one. Kept
@@ -77,6 +81,13 @@ typedef struct {
     bool     have_curl; int8_t curl_pocket, curl_dir; cpu_plan_t curl;
     uint8_t  n_bank; int8_t bank_pocket[CPU_BANKS]; int bank_score[CPU_BANKS]; cpu_plan_t bank[CPU_BANKS];
     bool     have_push; cpu_plan_t push_plan;
+    uint8_t  n_cand, looked; uint16_t scan;               /* the pots it is weighing up; how far it has got round the table */
+    cpu_cand_t cand[CPU_CANDS];
+    int      best_val; int8_t best_cand; fx best_top, best_power, alt_top;   /* the best shot read so far */
+    uint8_t  best_chance, curl_chance, bank_chance[CPU_BANKS];
+    int8_t   bank_wall[CPU_BANKS], wall; bool kick;   /* cushion shots: which cushion; a kick (the cue ball bounces) */
+    fx       near2, miss, aim_x, aim_y;                /* the test of a cushion shot: how near its target it came, and which side */
+    uint16_t next_mask; bool rotation;   /* what it will be on after this pot (cpu_set_next) */
     table_t  sim;                        /* the scratch table */
 } cpu_t;
 
@@ -110,6 +121,10 @@ void cpu_set_dry(cpu_t *c, int dry_shots);
 
 /* PRO: a push-out may be played this shot (call after cpu_begin_custom). */
 void cpu_allow_push(cpu_t *c, bool allowed);
+
+/* PRO: what it will be on after a pot (call after cpu_begin_custom): the lowest ball left (`rotation`), or
+ * what is left of its own balls and, when there are none, the balls in `then` (the black, the 8). */
+void cpu_set_next(cpu_t *c, bool rotation, uint16_t then);
 
 /* Where this CPU keeps what it learns from its tests (call after cpu_begin_custom; NULL: it learns nothing). */
 void cpu_set_learn(cpu_t *c, cpu_learn_t *learn);

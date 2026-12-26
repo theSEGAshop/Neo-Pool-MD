@@ -42,6 +42,7 @@
 #include "splash.h"
 #include "items.h"
 #include "demo.h"
+#include "linkdbg.h"
 #include "link_md.h"
 #include "tourney.h"
 
@@ -96,6 +97,9 @@ static u8 pause_row, pause_confirm, start_held;
 static app_t app;
 /* the idle demo (src/demo.h): after 5 minutes untouched on the menu or options the CPU plays random games */
 static bool demo;                    /* the demo is playing */
+#ifdef NP_LINKDBG
+static bool stress;                  /* the link stress test (stress.inc): a demo game underneath */
+#endif
 static demo_game_t demo_g;           /* its current game: mode, seats, levels (the remembered settings stay as they are) */
 static u32 demo_rng;
 static s8 demo_last_mode = -1;
@@ -1143,6 +1147,9 @@ static void draw_readouts(void)
     const bool aiming = app == APP_PLAY && shown_human_aim();
     const u8 flags = (u8)(aiming | (fine_aim << 1) | (read_side == 'L' ? 4 : read_side == 'R' ? 8 : 0) | (prompt_narrow << 4));
     if (aim16 == last_aim && read_cut == last_cut && read_ovl == last_ovl && flags == last_flags && hud_serial == last_serial) return;
+#ifdef NP_LINKDBG
+    if (!aiming && link_md_active()) { last_aim = aim16; last_cut = read_cut; last_ovl = read_ovl; last_flags = flags; last_serial = hud_serial; return; }   /* the recorder's row */
+#endif
     last_aim = aim16; last_cut = read_cut; last_ovl = read_ovl; last_flags = flags; last_serial = hud_serial;
     char buf[41];
     /* second HUD row: the calibrated aim index. AIM: the aim direction in degrees (0 = towards the rack,
@@ -1242,6 +1249,9 @@ static void draw_hud(void)
 
     const char *help = "";
     static char demo_help[40];
+#ifdef NP_LINKDBG
+    if (demo && stress) help = " LINK STRESS TEST        B: STOP"; else
+#endif
     if (demo) { snprintf(demo_help, sizeof demo_help, " DEMO: %s - ANY BUTTON", game_mode_name(game.cfg.mode)); help = demo_help; }
     else if (paused) help = pm_page != PM_NONE ? "" : pause_confirm ? "U/D SELECT  A: OK  B: BACK" : "U/D SELECT  A: OK  START/B: RESUME";
     else if (ph == PHASE_FRAME_OVER && !over_agreed()) help = "WAITING FOR THE OTHER CONSOLE...";  /* LINK PLAY */
@@ -1408,8 +1418,9 @@ static void detect_pads(void)
     static const u16 tap2[4] = { JOY_1, JOY_2, JOY_6, JOY_7 };   /* pad on port 1, Team Player on port 2 */
     /* re-detects what is plugged in; not in a link game: port 2 holds the cable, and the detection drives
        every line of it for a moment (the pads on port 1 are as they were found at power-on) */
-    if (!netplay) JOY_init();
-    const u8 t1 = JOY_getPortType(PORT_1), t2 = netplay ? 0xFF : JOY_getPortType(PORT_2);   /* 0xFF: neither a pad nor a multitap */
+    const bool cable = netplay || link_md_active();
+    if (!cable) JOY_init();
+    const u8 t1 = JOY_getPortType(PORT_1), t2 = cable ? 0xFF : JOY_getPortType(PORT_2);   /* 0xFF: neither a pad nor a multitap */
     const u16 *tap = NULL;
     tap_kind = TAP_NONE;
     if (t1 == PORT_TYPE_EA4WAYPLAY) { JOY_setSupport(PORT_1, JOY_SUPPORT_EA4WAYPLAY); tap = tap1; tap_kind = TAP_EA4; }
@@ -1611,11 +1622,20 @@ static void start_match(void)
     for (u16 y = 0; y < 28; y++) for (u16 x = 0; x < 40; x++) icon_cache[y][x] = BLANK_ATTR;
     net_over = FALSE; net_wait = 0; net_catch_up = 0;
     new_frame();
+#ifdef NP_LINKDBG
+    if (netplay) ld_clear();
+#endif
     if (netplay) net_settle(&md_net, net_hash(&game, &table, breaker));   /* action 0: the first rack */
 }
 
+#ifdef NP_LINKDBG
+static void dbg_report(bool st);
+#endif
 static void back_to_title(void)
 {
+#ifdef NP_LINKDBG
+    if (netplay && net_over) { net_close(&md_net); dbg_report(FALSE); }
+#endif
     /* unfinished: an abandoned game - unless the other console quit or the link was lost (not counted) */
     if (game_phase(&game) != PHASE_FRAME_OVER && !net_over) stats_game_abandon(&save, &sctx, &game);
     save_write(&save);
@@ -1624,11 +1644,11 @@ static void back_to_title(void)
             if (game_phase(&game) == PHASE_FRAME_OVER) net_send_quit_done(&md_net);   /* the game counts */
             else net_send_quit(&md_net);
             for (u16 k = 0; k < 120 && link_connected(&md_link) && (md_net.qn || !link_can_send(&md_link)); k++) {
-                net_frame(&md_net); link_md_idle(); SYS_doVBlankProcess();   /* at most 2 seconds */
+                net_frame(&md_net); link_md_vblank();   /* at most 2 seconds */
             }
             /* acked = in the other console's link buffer; keep the link up a few frames more so its game reads
                the QUIT (and says the right thing) before the link goes */
-            for (u16 k = 0; k < 10 && link_connected(&md_link); k++) { net_frame(&md_net); link_md_idle(); SYS_doVBlankProcess(); }
+            for (u16 k = 0; k < 10 && link_connected(&md_link); k++) { net_frame(&md_net); link_md_vblank(); }
         }
         net_close(&md_net); link_md_close();
         netplay = FALSE; net_over = FALSE;
@@ -1642,6 +1662,9 @@ static void back_to_title(void)
 }
 
 /* ---- the idle demo ---- */
+#ifdef NP_LINKDBG
+static void st_pick(void);
+#endif
 static u32 demo_secs(u16 s) { return (u32)s * (SYS_isPAL() ? 50 : 60); }
 
 /* an unfinished demo game leaves no trace: the CPU saves at the table go back to how they were when
@@ -1661,6 +1684,9 @@ static void demo_save(void)
 
 static void demo_next(void)                            /* a new random game */
 {
+#ifdef NP_LINKDBG
+    if (stress) st_pick(); else
+#endif
     demo_pick(&save, &demo_rng, demo_last_mode, &demo_g);
     demo_last_mode = (s8)demo_g.cfg.mode;
     demo_frames = 0; demo_wait = 0;
@@ -2416,9 +2442,14 @@ static void cpu_say_plan(void)
     if (cpu_shot.push) snprintf(b, sizeof b, " CPU: PUSH-OUT");
     else if (cpu.have_pot && cpu.pot_pocket >= 0 && cpu.pot_pocket < 6) {
         const char *how = cpu_shot.elev ? "CURLS " : cpu.kind == 2 /* a bank (cpu.c) */ ? "BANKS " : "";
-        if (game_numbered(&game)) snprintf(b, sizeof b, " CPU %s%d INTO %s", how, cpu.pot_id, pk[(u8)cpu.pot_pocket]);
-        else snprintf(b, sizeof b, " CPU %sINTO %s", how, pk[(u8)cpu.pot_pocket]);
+        const char *spin = cpu_shot.elev || cpu.kind == 2 ? "" : cpu_shot.top < 0 ? " DRAW" : cpu.pro && cpu_shot.top == 0 ? " STUN" : "";
+        if (game_numbered(&game)) snprintf(b, sizeof b, " CPU %s%d INTO %s%s", how, cpu.pot_id, pk[(u8)cpu.pot_pocket], spin);
+        else snprintf(b, sizeof b, " CPU %sINTO %s%s", how, pk[(u8)cpu.pot_pocket], spin);
     } else if (cpu.have_pot) snprintf(b, sizeof b, " CPU BREAKS");
+    else if (cpu.pro && cpu.kick) {
+        if (game_numbered(&game)) snprintf(b, sizeof b, " CPU KICKS AT %d OFF THE CUSHION", cpu.fb_id);
+        else snprintf(b, sizeof b, " CPU KICKS OFF THE CUSHION");
+    }
     else if (cpu.have_fb && cpu.fb_id > 0 && game_numbered(&game)) snprintf(b, sizeof b, " CPU PLAYS SAFE OFF %d", cpu.fb_id);
     else snprintf(b, sizeof b, " CPU PLAYS SAFE");
     set_msg(b);
@@ -2471,7 +2502,7 @@ static void cpu_turn(void)
         }
         break;
     default:
-        if (++cpu_timer >= 40) {
+        if (++cpu_timer >= (cpu.pro && !cpu.is_break ? 70 : 40)) {      /* PRO stands over it a little longer */
             int cp = -1;
             if (game_needs_call(&game)) { cp = cpu_target_pocket(&cpu); if (cp < 0) cp = auto_pocket; }
             const bool push = cpu_shot.push && game_push_available(&game);   /* PRO only (cpu.c) */
@@ -2568,6 +2599,10 @@ static void aim_watch(void)
     hud_serial++;                                          /* the power bar, help line and call follow it */
 }
 
+#ifdef NP_LINKDBG
+#include "stress.inc"
+#endif
+
 /* ------------------------------------------------------------------ main */
 
 static void app_init(void)
@@ -2583,6 +2618,10 @@ static void app_init(void)
     audio_init();
     audio_bind(&save.mus);                             /* Options > Music settings */
     link_md_build();                                   /* the build id for LINK PLAY, once (half a second) */
+#ifdef NP_LINKDBG
+    debug_mode = TRUE;
+    if (0)
+#endif
     splash_run();                                      /* TSS Studios splash (src/splash.c) */
     title_enter();
     music_title();
@@ -2647,6 +2686,9 @@ static void game_frame(void)
     u32 pt0 = getSubTick(), pt1 = pt0;
 #endif
     static u16 last_joy;                           /* the shooter's pad changed: no stale presses */
+#ifdef NP_LINKDBG
+    ld.tag = (u8)dbg_tag();
+#endif
     if (app == APP_MINI) { audio_frame(); mini_frame(); return; }
     u16 pad = read_pad();
     const int cs = game_current(&game);
@@ -2665,12 +2707,24 @@ static void game_frame(void)
             if (read_joy(JOY_ALL) || !title_idle_screen()) idle_frames = 0;
             else if (++idle_frames >= demo_secs(DEMO_IDLE_SECONDS)) demo_begin();
             title_idle((u16)idle_frames, (u16)demo_secs(DEMO_IDLE_SECONDS));   /* the ring thins out: the hidden timer */
+#ifdef NP_LINKDBG
+            if (stress_req) stress_begin();
+#endif
             if (app == APP_SETUP) { anim_tick++; return; }   /* the title draws itself */
         }
     } else {
         if (demo) {                                    /* any new press on any pad wakes the title */
             const u16 any = read_joy(JOY_ALL);
-            const bool wake = (any & ~demo_prev_any) != 0;
+            bool wake = (any & ~demo_prev_any) != 0;
+#ifdef NP_LINKDBG
+            if (stress) {
+                if ((any & ~demo_prev_any) & (K_B | K_START)) { demo_prev_any = any; stress_end(); anim_tick++; return; }
+                wake = FALSE;
+                if (!stress_frame()) { stress_end(); anim_tick++; return; }
+                dbg_row();
+                if (!srunning || !ST[sstage].game) { anim_tick++; return; }
+            }
+#endif
             demo_prev_any = any;
             if (wake) { demo_end(); anim_tick++; return; }
         }
@@ -2715,6 +2769,9 @@ static void game_frame(void)
             auto_next();
             aim_share();
             if (demo && app == APP_PLAY) demo_tick();
+#ifdef NP_LINKDBG
+            if (netplay && app == APP_PLAY) dbg_row();
+#endif
         }
         if (app != APP_PLAY) { anim_tick++; return; }  /* just left for the title: it has drawn itself, so
                                                          * no game sprites or HUD text on top of it */
@@ -2817,8 +2874,7 @@ int main(bool hard)
     while (TRUE) {
         game_frame();
         if (save_flash) save_flash--;                 /* SAVING... on screen for a moment after each write */
-        link_md_idle();                                /* the link cable, if open: the rest of the frame */
-        SYS_doVBlankProcess();
+        link_md_vblank();                              /* the link cable, if open, gets the rest of the frame */
 #ifdef NP_PERF
         perf_wait = getSubTick() - perf_t0;
 #endif

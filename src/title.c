@@ -1148,6 +1148,10 @@ static void draw_edit(const save_t *sv)
 /* ---- Options > LINK TEST: two consoles on a Zero Tolerance link cable in port 2 (src/link.c). One is
  * HOST, the other JOIN; once connected they swap numbered test packets and check every one. ---- */
 static bool link_host = TRUE;
+#ifdef NP_LINKDBG
+extern bool stress_req;
+bool stress_host(void) { return link_host; }
+#endif
 static u32 lt_sent, lt_got, lt_wrong, lt_expect;
 static u16 lt_tick;
 static u32 lt_bytes0, lt_speed;                       /* bytes a second, over the last second */
@@ -1229,7 +1233,11 @@ static void draw_link(void)
     put_line(16, "");
     put_centre(17, "CABLE IN PORT 2 ON BOTH CONSOLES");
     put_centre(18, "ONE HOST, ONE JOIN");
+#ifdef NP_LINKDBG
+    put_centre(19, "A: STRESS TEST (PRESS IT ON BOTH)");
+#else
     put_centre(19, "NO CABLE: THE LINES READ 1");
+#endif
     put_centre(TALL_LABEL, "OPTIONS > LINK TEST");
     put_line(25, "LEFT/RIGHT HOST OR JOIN");
     put_line(27, "            B BACK");
@@ -2159,6 +2167,9 @@ bool title_frame(u16 pressed, save_t *sv)
         if (pressed & (K_B | K_A | K_START)) { save_write(sv); sfx_ui(UI_MOVE); go(TS_EDIT); }
         break; }
     case TS_LINK:
+#ifdef NP_LINKDBG
+        if ((pressed & K_A) && !lt_blocked) { stress_req = TRUE; sfx_ui(UI_SELECT); break; }
+#endif
         if (d) { link_host = !link_host; sfx_ui(UI_CHANGE); if (!lt_blocked) link_test_start(); }
         if (pressed & K_B) { link_md_close(); sfx_ui(UI_MOVE); opt_row = OR_LINK; go(TS_OPTIONS); break; }
         link_test_frame();

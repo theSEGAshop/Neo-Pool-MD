@@ -21,9 +21,12 @@ void link_md_open(void);
 void link_md_close(void);
 bool link_md_active(void);
 
-/* Called by the main loop after the frame's work: services the link until the VDP's vblank flag, so the
- * link gets all the time the game doesn't use. */
-void link_md_idle(void);
+/* Called once a frame after its work, in place of SYS_doVBlankProcess: with the link open it gets all the time the
+ * game doesn't use, up to the next vblank; with it closed this is just SYS_doVBlankProcess. */
+void link_md_vblank(void);
+
+/* a moment for the link inside long work (a save): nothing when it is closed */
+void link_md_service(void);
 
 /* TRUE when port 2 holds something that answers the TH select line (a pad, mouse, multitap): the link
  * must not run then, as a pad drives its lines high. False for the cable, another console, an empty port. */

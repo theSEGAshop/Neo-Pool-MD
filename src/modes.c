@@ -1022,6 +1022,7 @@ void game_cpu_begin(const game_t *g, cpu_t *c, const table_t *t, uint32_t seed)
     fx bx = FOOT_SPOT_X, by = TABLE_H / 2;
     cpu_begin_custom(c, t, g->is_break ? 0 : game_legal_mask(g, t), pockets, prefer, avoid, g->is_break, bx, by, seed);
     cpu_enable_kicks(c);
+    cpu_set_next(c, rotation_mode(g->cfg.mode), g->cfg.mode == GM_US8 ? BIT(8) : 0);
     cpu_set_dry(c, g->dry_shots);
     cpu_allow_push(c, game_push_available(g));
 }
