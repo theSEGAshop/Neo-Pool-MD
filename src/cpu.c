@@ -111,7 +111,7 @@ void cpu_begin_custom(cpu_t *c, const table_t *t, uint16_t legal, uint8_t pocket
     c->dry = 0;
     c->ps = 0; c->learn = 0; c->kind = 0;
     c->is_break = is_break; c->pro = pro_level; c->push_ok = false;
-    c->next_mask = 0; c->rotation = false; c->n_cand = 0; c->scan = 0; c->looked = 0; c->best_cand = -1; c->best_val = -1; c->kick = false; c->wall = -1;
+    c->next_mask = 0; c->rotation = false; c->n_cand = 0; c->scan = 0; c->looked = 0; c->tested = false; c->esc_id = -1; c->best_cand = -1; c->best_val = -1; c->kick = false; c->wall = -1;
     c->n_bank = 0; c->have_curl = c->have_push = false; c->curl_chance = 0; c->pos_score[0] = c->pos_score[1] = c->pos_score[2] = 0;
     c->pot.elev = 0; c->pot.push = false; c->fb.elev = 0; c->fb.push = false;
 
@@ -442,6 +442,17 @@ static fx turn_gain(fx d, fx cosv)
 {
     fx k = fx_mul(BALL_R + CUE_R, cosv < FX_FROM_FLOAT(0.2) ? FX_FROM_FLOAT(0.2) : cosv);
     return FX_ONE - fx_div(d, k);
+}
+
+/* how far to turn the cue to turn the object ball by `obj`. With the cue ball nearly touching the ball the gain is
+ * about 0: turning the cue hardly turns the ball at all, and dividing by it used to swing the cue anywhere, even
+ * right round. So the turn is kept to what such a correction can sensibly be. */
+static fx cue_turn(fx obj, fx gain)
+{
+    const fx most = FX_FROM_FLOAT(0.10);
+    if (fx_abs(gain) < FX_FROM_FLOAT(0.35)) return 0;
+    const fx a = fx_div(obj, gain);
+    return a > most ? most : a < -most ? -most : a;
 }
 
 /* -- the test -- */
@@ -896,31 +907,196 @@ static fx cushion_turn(const cpu_t *c, const table_t *t, int mover, fx ux, fx uy
     return turn > cap ? cap : turn < -cap ? -cap : turn;
 }
 
-/* PRO's kick at a hidden ball: one cushion, read the same way as a bank, with the cue ball running. One ball and
- * cushion a step; the shortest becomes the safety. */
-static bool kick_step(cpu_t *c, const table_t *t)
+/* -- every ball it may hit is hidden behind another: PRO looks for a way to reach one. First any part of a ball it can
+ *    see past the one in the way, then a curl round it, then one cushion. The best two are kept: the best gets the
+ *    test, and if that shows it hitting the wrong ball the other is played. -- */
+#define ESC_SEEN 3000                      /* score of a part seen (+ how much), a curl, a kick (- its length) */
+#define ESC_CURL 2000
+#define ESC_KICK 1500
+#define ESC_OFFS 13                        /* aims across the ball: -0.9 .. 0.9 of touching it */
+#define ESC_CURLS 4                        /* two sides, two strengths */
+#define ESC_CURL_AIMS 15
+#define ESC_STEPS (1 + ESC_CURLS * 3 + 4 * 3)   /* a ball's steps: seen, curls (in thirds), 4 cushions x 3 parts of the ball */
+
+static void esc_add(cpu_t *c, const cpu_esc_t *e)
 {
-    if (c->scan >= c->n_targets * 4) return true;
-    const int id = c->targets[c->scan >> 2], k = c->scan & 3;
-    c->scan++;
+    /* the second is there for when the first won't work, so it has to be a different sort of shot or ball */
+    if (e->score > c->esc[0].score) {
+        const cpu_esc_t was = c->esc[0];
+        c->esc[0] = *e;
+        if (was.score && (was.id != e->id || was.kick != e->kick || was.elev != e->elev || was.wall != e->wall)) c->esc[1] = was;
+    } else if (e->score > c->esc[1].score && (c->esc[0].id != e->id || c->esc[0].kick != e->kick || c->esc[0].elev != e->elev || c->esc[0].wall != e->wall)) c->esc[1] = *e;
+}
+
+/* the aims across the ball whose way is clear: take the middle of the widest gap */
+static void esc_seen(cpu_t *c, const table_t *t, int id)
+{
+    const ball_t *cue = &t->balls[BALL_CUE], *o = &t->balls[id];
+    const fx dx = o->x - cue->x, dy = o->y - cue->y, d = fx_len(dx, dy), rr = BALL_R + CUE_R;
+    if (d <= rr) return;
+    const fx ux = fx_div(dx, d), uy = fx_div(dy, d);
+    int run = 0, best = 0, at = 0;
+    for (int k = 0; k < ESC_OFFS; k++) {
+        const fx f = (k - ESC_OFFS / 2) * FX_FROM_FLOAT(0.15), off = fx_mul(f, rr);
+        const fx back = fx_mul(rr, fx_isqrt32((uint32_t)(FX_ONE - fx_mul(f, f))) << 8);
+        const fx ax = dx - fx_mul(uy, off), ay = dy + fx_mul(ux, off), l = fx_len(ax, ay);
+        const fx k1 = fx_div(l - back, l);
+        segq_t s; seg_set(&s, Q(cue->x), Q(cue->y), Q(cue->x + fx_mul(ax, k1)), Q(cue->y + fx_mul(ay, k1)));
+        if (path_blocked(t, &s, id, Q(rr) + 4)) run = 0;
+        else if (++run > best) { best = run; at = 2 * k - run + 1; }        /* twice the middle */
+    }
+    if (!best) return;
+    const fx off = fx_mul((at - (ESC_OFFS - 1)) * FX_FROM_FLOAT(0.075), rr);
+    cpu_esc_t e = { dx - fx_mul(uy, off), dy + fx_mul(ux, off), 0, 0, ESC_SEEN + best * 60 - (int)(d >> 17), (int8_t)id, -1, 0, false };
+    int n = 3 + (int)(d >> 16) / 110;
+    const int thin = at - (ESC_OFFS - 1);
+    if (thin > 6 || thin < -6) n++;                       /* a thin touch: enough pace for something to reach a cushion */
+    e.power = (fx)(n > 6 ? 6 : n) * 8192;
+    esc_add(c, &e);
+}
+
+/* round the ball in the way: swing the aim off to one side with the side that brings it back */
+static fx esc_a; static int esc_run, esc_best;
+static void esc_curl(cpu_t *c, const table_t *t, int id, int how, int part)
+{
+    const ball_t *cue = &t->balls[BALL_CUE], *o = &t->balls[id];
+    const int dir = (how & 1) ? 1 : -1;
+    cpu_plan_t *p = &c->pl;
+    p->id = (int8_t)id; p->elev = 4; p->all_balls = true;
+    p->ux = o->x - cue->x; p->uy = o->y - cue->y;
+    p->want_x = o->x + p->ux; p->want_y = o->y + p->uy;
+    p->power = (how & 2) ? FX_FROM_FLOAT(0.34) : CURL_POWER; p->top = SPIN_ROLL_TOP; p->side = dir > 0 ? -CURL_SIDE : CURL_SIDE;
+    if (!part) { esc_run = esc_best = 0; esc_a = 0; }
+    for (int k = part * (ESC_CURL_AIMS / 3); k < (part + 1) * (ESC_CURL_AIMS / 3); k++) {
+        fx e; const fx a = (fx)dir * FX_FROM_FLOAT(0.025) * (k + 1);
+        if (curl_read(c, t, a, &e) != id) { esc_run = 0; continue; }
+        if (++esc_run > esc_best) { esc_best = esc_run; esc_a = a - (fx)dir * FX_FROM_FLOAT(0.0125) * (esc_run - 1); }
+    }
+    if (part < 2 || !esc_best) return;
+    cpu_esc_t e = { p->ux, p->uy, p->power, p->side, ESC_CURL + esc_best * 50, (int8_t)id, -1, 4, false };
+    turn_dir(&e.dx, &e.dy, esc_a);
+    esc_add(c, &e);
+}
+
+/* one cushion, read the same way as a bank, with the cue ball running: at the middle of the ball or either side of it */
+static void esc_kick(cpu_t *c, const table_t *t, int id, int k, int part)
+{
     const ball_t *cue = &t->balls[BALL_CUE], *o = &t->balls[id];
     const fx span = k == 0 ? cue->x + o->x : k == 1 ? 2 * TABLE_W - cue->x - o->x : k == 2 ? cue->y + o->y : 2 * TABLE_H - cue->y - o->y;
     const int len = (int)(fx_len(span, k < 2 ? o->y - cue->y : o->x - cue->x) >> 16);
-    if (c->kick && c->fb_score >= -len) return false;
     const int n = 4 + len / 130;
-    const fx p = (fx)(n > 6 ? 6 : n) * 8192, v = fx_mul(MAX_SHOT_SPEED, p);
-    fx ux, uy; cush_t q;
-    if (!cushion_aim(cue->x, cue->y, v, v, CUE_R, k, o->x, o->y, &ux, &uy, &q)) return false;
+    const fx p = (fx)(n > 6 ? 6 : n) * 8192, v = fx_mul(MAX_SHOT_SPEED, p), gap = BALL_R + CUE_R;
+    const fx slip = part == 0 ? 0 : part == 1 ? gap / 2 : -gap / 2;
+    const fx tx = o->x + (k < 2 ? 0 : slip), ty = o->y + (k < 2 ? slip : 0);
+    cpu_esc_t e = { 0, 0, p, 0, ESC_KICK - len - (part ? 150 : 0), (int8_t)id, (int8_t)k, 0, true };
+    if (e.score <= c->esc[1].score) return;
+    cush_t q;
+    if (!cushion_aim(cue->x, cue->y, v, v, CUE_R, k, tx, ty, &e.dx, &e.dy, &q)) return;
     if (k < 2 ? (q.by < CORNER_NOSE + CUE_R || q.by > TABLE_H - CORNER_NOSE - CUE_R)
-              : (q.bx < CORNER_NOSE + CUE_R || q.bx > TABLE_W - CORNER_NOSE - CUE_R || fx_abs(q.bx - TABLE_W / 2) < POCKET_MOUTH / 2 + CUE_R)) return false;
-    if (leg_blocked(t, cue->x, cue->y, q.bx, q.by, -1, CUE_R + BALL_R)) return false;
-    const fx gap = BALL_R + CUE_R;
-    if (leg_blocked(t, q.bx, q.by, o->x - fx_mul(q.ex, gap), o->y - fx_mul(q.ey, gap), id, CUE_R + BALL_R)) return false;
-    c->fb.dx = ux; c->fb.dy = uy; c->fb.power = p; c->fb.side = 0; c->fb.top = SPIN_ROLL_TOP;
-    c->fb_id = (int8_t)id; c->fb_score = -len; c->wall = (int8_t)k; c->kick = true;
+              : (q.bx < CORNER_NOSE + CUE_R || q.bx > TABLE_W - CORNER_NOSE - CUE_R || fx_abs(q.bx - TABLE_W / 2) < POCKET_MOUTH / 2 + CUE_R)) return;
+    if (leg_blocked(t, cue->x, cue->y, q.bx, q.by, -1, gap)) return;
+    if (leg_blocked(t, q.bx, q.by, tx - fx_mul(q.ex, gap), ty - fx_mul(q.ey, gap), id, gap)) return;
+    esc_add(c, &e);
+}
+
+static bool esc_step(cpu_t *c, const table_t *t)       /* true: it has looked everywhere it needs to */
+{
+    /* the parts seen of every ball first; the curls and cushions only if there are none */
+    if (c->scan < c->n_targets) { esc_seen(c, t, c->targets[c->scan++]); return false; }
+    if (c->esc[0].score >= ESC_SEEN && c->esc[1].score) return true;
+    const int s = c->scan - c->n_targets, per = ESC_STEPS - 1;
+    if (s >= c->n_targets * per || (s % per == 0 && s && c->esc[1].score)) return true;    /* two ways will do */
+    const int id = c->targets[s / per], k = s % per;
+    c->scan++;
+    if (k < ESC_CURLS * 3) esc_curl(c, t, id, k / 3, k % 3);
+    else esc_kick(c, t, id, (k - ESC_CURLS * 3) / 3, (k - ESC_CURLS * 3) % 3);
     return false;
 }
 
+/* aim n of 288 (1.25 degrees apart), turned from the game's own 256-step directions */
+static void aim_of(int n, fx *dx, fx *dy)
+{
+    const int k = n * 8;                                   /* in 1/2304ths of a turn: 9 to a 256th */
+    aim_dir((uint8_t)(k / 9), dx, dy);
+    turn_dir(dx, dy, (fx)(k % 9) * FX_FROM_FLOAT(0.0027271));   /* 2 pi / 2304 */
+}
+/* the last resort: where does a ball struck this way end up, off up to three cushions? The first ball it meets, -1 none */
+#define TRACE_AIMS 144                     /* 2.5 degrees apart */
+static int first_on_leg(const table_t *t, fx x0, fx y0, fx x1, fx y1)
+{
+    segq_t s; seg_set(&s, Q(x0), Q(y0), Q(x1), Q(y1));
+    int hit = -1, near = 0x7FFFFFFF;
+    for (int i = 1; i < NUM_BALLS; i++) {
+        const ball_t *b = &t->balls[i];
+        if (b->state != BALL_ON_TABLE || !seg_hits(&s, Q(b->x), Q(b->y), Q(CUE_R + BALL_R))) continue;
+        const int al = (Q(b->x) - s.ax) * (s.bx - s.ax) + (Q(b->y) - s.ay) * (s.by - s.ay);
+        if (al < near) { near = al; hit = i; }
+    }
+    return hit;
+}
+static int esc_trace(const table_t *t, int aim, fx power)
+{
+    run_t b; b.x = t->balls[BALL_CUE].x; b.y = t->balls[BALL_CUE].y;
+    fx dx = FX_ONE, dy = 0;
+    aim_of(aim, &dx, &dy);
+    b.vx = b.rx = fx_mul(fx_mul(dx, power), MAX_SHOT_SPEED); b.vy = b.ry = fx_mul(fx_mul(dy, power), MAX_SHOT_SPEED);
+    for (int leg = 0; leg < 4; leg++) {
+        const run_t from = b;
+        const fx sx = b.vx - b.rx, sy = b.vy - b.ry, S = fx_len(sx, sy);
+        const int w = run_leg(&b, CUE_R);
+        fx x0 = from.x, y0 = from.y;
+        if (S > FX_ONE / 32) {                             /* the bend after a cushion, in chords */
+            const fx sxu = fx_div(sx, S), syu = fx_div(sy, S), T = fx_div(S, SLIDE_DECEL * 7 / 2);
+            for (int i = 1; i <= BEND_CHORDS; i++) {
+                fx x1, y1; slide_at(&from, sxu, syu, i * (T >> BEND_SHIFT), &x1, &y1);
+                if (x1 < CUE_R || x1 > TABLE_W - CUE_R || y1 < CUE_R || y1 > TABLE_H - CUE_R) break;
+                const int h = first_on_leg(t, x0, y0, x1, y1);
+                if (h > 0) return h;
+                x0 = x1; y0 = y1;
+            }
+        }
+        const int h = first_on_leg(t, x0, y0, b.x, b.y);
+        if (h > 0 || w < 0) return h;
+        for (int p = 0; p < CPU_POCKETS; p++) {            /* a cushion that isn't there: a pocket */
+            fx px, py; pocket_point(p, &px, &py);
+            if (fx_abs(px - b.x) < POCKET_MOUTH * 3 / 4 && fx_abs(py - b.y) < POCKET_MOUTH * 3 / 4) return -1;
+        }
+    }
+    return -1;
+}
+/* two aims a step, all the way round; the middle of the widest run of aims that reach a ball it may hit */
+static bool trace_step(cpu_t *c, const table_t *t)
+{
+    static int run, best, at;
+    static const fx power = FX_FROM_FLOAT(0.55);
+    if (c->scan == 0) { run = best = 0; at = -1; }
+    for (int n = 0; n < 2; n++) {
+        if (c->scan >= TRACE_AIMS + 8) {
+            if (!best) return true;
+            cpu_esc_t e = { 0, 0, power, 0, 1, 0, -1, 0, false };
+            aim_of(at, &e.dx, &e.dy);                          /* `at` counts half steps */
+            e.id = (int8_t)c->esc_id;
+            c->esc[0] = e;
+            return true;
+        }
+        const int h = esc_trace(t, (c->scan % TRACE_AIMS) * 2, power);
+        bool ok = false;
+        for (int i = 0; h > 0 && i < c->n_targets; i++) ok = ok || c->targets[i] == h;
+        if (!ok) run = 0;
+        else if (++run > best) { best = run; at = (2 * c->scan - run + 1) % (TRACE_AIMS * 2); c->esc_id = (int8_t)h; }
+        c->scan++;
+    }
+    return false;
+}
+
+static void esc_take(cpu_t *c, int i)                  /* one of them becomes the safety */
+{
+    const cpu_esc_t *e = &c->esc[i];
+    c->fb.dx = e->dx; c->fb.dy = e->dy; c->fb.power = e->power; c->fb.side = e->side; c->fb.top = SPIN_ROLL_TOP;
+    c->fb.elev = e->elev; c->fb_id = e->id; c->wall = e->wall; c->kick = e->kick; c->have_fb = true;
+}
+
+/* PRO: the shots besides the straightforward pots, a few looks a step; true when it has been round them all */
 #define LOOK_WORK 10
 #ifndef LOOK_MOST
 #define LOOK_MOST 40
@@ -1018,7 +1194,7 @@ bool cpu_worth_playing(const table_t *t, uint16_t legal, uint8_t pockets, uint16
 }
 
 /* -- the stages -- */
-enum { ST_START, ST_TEST, ST_DONE, ST_LOOK, ST_READ, ST_CHOOSE, ST_KICK, ST_SAFETY };
+enum { ST_START, ST_TEST, ST_DONE, ST_LOOK, ST_READ, ST_CHOOSE, ST_KICK, ST_SAFETY, ST_TRACE };
 static const fx pos_top[3] = { SPIN_ROLL_TOP, 0, -FX_FROM_FLOAT(0.45) };   /* follow, stun, screw */
 #ifndef SPIN_COST
 #define SPIN_COST 1                            /* stun and screw are a little harder to pot with (percent) */
@@ -1108,7 +1284,7 @@ static bool final_step(cpu_t *c, const table_t *t)
         fx cosv, d; plan_geom(c, t, &cosv, &d);
         c->slot = learn_slot(cosv, c->pl.power, c->pl.top);
         c->gain = turn_gain(d, cosv);
-        c->a0 = -fx_div(learned_bias(c, c->slot), c->gain);   /* what it has learned about such shots */
+        c->a0 = -cue_turn(learned_bias(c, c->slot), c->gain);   /* what it has learned about such shots */
         }
     test:
         trial_start(c, t, c->a0, c->test_kind);
@@ -1155,11 +1331,20 @@ static bool final_step(cpu_t *c, const table_t *t)
             goto first_aim;
         }
         if (!c->have_fb) { c->ps = ST_DONE; return true; }
+        c->esc[0].score = c->esc[1].score = 0; c->kick = false;
         c->scan = 0; c->ps = c->fb_score <= -1000 ? ST_KICK : ST_SAFETY;      /* every ball is hidden: look for a way in off a cushion */
         return false; }
 
     case ST_KICK:
-        if (kick_step(c, t)) c->ps = ST_SAFETY;
+        if (esc_step(c, t)) { c->scan = 0; c->ps = c->esc[0].score ? ST_SAFETY : ST_TRACE; if (c->esc[0].score) esc_take(c, 0); }
+        return false;
+
+    case ST_TRACE:                                     /* nothing simple reaches one: all the way round the table */
+        if (trace_step(c, t)) {
+            if (c->esc[0].score) esc_take(c, 0);
+            if (c->tested) { jitter_dir(c, &c->fb.dx, &c->fb.dy); c->ps = ST_DONE; return true; }
+            c->ps = ST_SAFETY;
+        }
         return false;
 
     case ST_SAFETY: {
@@ -1167,7 +1352,7 @@ static bool final_step(cpu_t *c, const table_t *t)
                                                        /* the safety is tested too: a safety must hit its ball and reach a cushion */
         c->have_pot = false;
         c->kind = c->kick ? K_KICK : K_SAFE; c->test_kind = TR_REST; c->a0 = 0;
-        c->pl.id = c->fb_id; c->pl.elev = 0; c->pl.all_balls = true;
+        c->pl.id = c->fb_id; c->pl.elev = c->fb.elev; c->pl.all_balls = true;
         c->pl.ux = c->fb.dx; c->pl.uy = c->fb.dy; c->pl.power = c->fb.power; c->pl.side = c->fb.side; c->pl.top = c->fb.top;
         c->aim_x = c->pl.want_x = t->balls[c->fb_id].x; c->aim_y = c->pl.want_y = t->balls[c->fb_id].y;
         goto test; }
@@ -1182,7 +1367,11 @@ static bool final_step(cpu_t *c, const table_t *t)
                 turn_dir(&dx, &dy, cushion_turn(c, t, BALL_CUE, c->pl.ux, c->pl.uy, v, v, CUE_R, c->aim_x, c->aim_y));
                 c->fb.dx = dx; c->fb.dy = dy;
             }
-            if (c->tr_hit == c->pl.id && !c->sim.ev.potted_count && !c->sim.ev.cushion_after_contact_mask && c->fb.power < FX_FROM_FLOAT(0.7))
+            if (c->tr_hit > 0 && c->tr_hit != c->pl.id && c->fb_score <= -1000) {      /* the wrong ball: the other way, then */
+                if (!c->esc[1].score) { c->esc[0].score = 0; c->tested = true; c->scan = 0; c->ps = ST_TRACE; return false; }
+                esc_take(c, 1); jitter_dir(c, &c->fb.dx, &c->fb.dy); c->ps = ST_DONE; return true;
+            }
+            if (c->tr_hit == c->pl.id && !c->fb.elev && !c->sim.ev.potted_count && !c->sim.ev.cushion_after_contact_mask && c->fb.power < FX_FROM_FLOAT(0.7))
                 c->fb.power += FX_ONE / 4;             /* nothing reached a cushion: firmer */
             if (c->kind == K_KICK) jitter_dir(c, &c->fb.dx, &c->fb.dy);
             c->ps = ST_DONE; return true;
@@ -1201,14 +1390,26 @@ static bool final_step(cpu_t *c, const table_t *t)
                     fx ux = (c->pl.want_x - o->x) / 100, uy = (c->pl.want_y - o->y) / 100, cosv, d, v, r;
                     plan_geom(c, t, &cosv, &d); at_contact(d, c->pl.power, c->pl.top, &v, &r);
                     turn_dir(&ux, &uy, c->tr_err);
-                    a = c->a0 + fx_div(cushion_turn(c, t, c->pl.id, ux, uy, fx_mul(fx_mul(v, cosv), FX_FROM_FLOAT(0.98)), 0, BALL_R, c->aim_x, c->aim_y), c->gain);
-                } else if (!in) a = c->a0 - fx_div(c->tr_err, c->gain);
+                    a = c->a0 + cue_turn(cushion_turn(c, t, c->pl.id, ux, uy, fx_mul(fx_mul(v, cosv), FX_FROM_FLOAT(0.98)), 0, BALL_R, c->aim_x, c->aim_y), c->gain);
+                } else if (!in) a = c->a0 - cue_turn(c->tr_err, c->gain);
             } else {
                 learn_from(c, c->slot, c->tr_err + fx_mul(c->gain, c->a0));   /* the bias it would have had unturned */
-                a = c->a0 - fx_div(c->tr_err, c->gain);
+                a = c->a0 - cue_turn(c->tr_err, c->gain);
             }
         }
-        if (c->pro && c->kind == K_POT && c->sim.balls[BALL_CUE].state != BALL_ON_TABLE) {
+        if (c->pro && c->kind == K_POT && c->tr_hit > 0 && c->tr_hit != c->pl.id) {
+            /* the test met another ball first: that pot isn't on after all. The next best that goes another way */
+            for (int k = 0; k < c->n_cand; k++) {
+                const cpu_cand_t *q = &c->cand[k];
+                if (q->id == c->pl.id || q->chance < SAFE_BELOW) continue;
+                take_cand(c, t, q, 0, cand_power(q, 0, 0));
+                plan_from_pot(c, 0); c->pl.power = c->pot.power;
+                fx cosv, d; plan_geom(c, t, &cosv, &d);
+                a = -cue_turn(learned_bias(c, learn_slot(cosv, c->pl.power, c->pl.top)), turn_gain(d, cosv));
+                break;
+            }
+        }
+        if (c->pro && c->kind == K_POT && c->tr_hit == c->pl.id && c->sim.balls[BALL_CUE].state != BALL_ON_TABLE) {
             /* the test scratched: the next best leave's spin for the real shot, aimed as corrected */
             int best = -100; fx bt = c->pl.top;
             for (int k = 0; k < 3; k++) if (pos_top[k] != c->pl.top) { const int s = read_position(c, t, &c->cand[c->best_cand], pos_top[k], c->pl.power); if (s > best) { best = s; bt = pos_top[k]; } }
@@ -1221,7 +1422,7 @@ static bool final_step(cpu_t *c, const table_t *t)
                 take_cand(c, t, &c->cand[c->best_cand], c->best_top, c->best_power);
                 plan_from_pot(c, c->best_top); c->pl.power = c->best_power; c->kind = K_POT;
                 fx cosv, d; plan_geom(c, t, &cosv, &d);
-                take_plan(c, -fx_div(learned_bias(c, learn_slot(cosv, c->pl.power, c->pl.top)), turn_gain(d, cosv)));
+                take_plan(c, -cue_turn(learned_bias(c, learn_slot(cosv, c->pl.power, c->pl.top)), turn_gain(d, cosv)));
                 jitter_dir(c, &c->pot.dx, &c->pot.dy);
             }
             c->ps = ST_DONE; return true;

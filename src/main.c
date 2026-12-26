@@ -2458,6 +2458,10 @@ static void cpu_say_plan(void)
         if (game_numbered(&game)) snprintf(b, sizeof b, " CPU %s%d INTO %s%s", how, cpu.pot_id, pk[(u8)cpu.pot_pocket], spin);
         else snprintf(b, sizeof b, " CPU %sINTO %s%s", how, pk[(u8)cpu.pot_pocket], spin);
     } else if (cpu.have_pot) snprintf(b, sizeof b, " CPU BREAKS");
+    else if (cpu.pro && cpu_shot.elev) {
+        if (game_numbered(&game)) snprintf(b, sizeof b, " CPU CURLS ROUND TO HIT THE %d", cpu.fb_id);
+        else snprintf(b, sizeof b, " CPU CURLS ROUND");
+    }
     else if (cpu.pro && cpu.kick) {
         if (game_numbered(&game)) snprintf(b, sizeof b, " CPU KICKS AT %d OFF THE CUSHION", cpu.fb_id);
         else snprintf(b, sizeof b, " CPU KICKS OFF THE CUSHION");

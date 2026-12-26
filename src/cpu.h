@@ -37,6 +37,9 @@ typedef struct {
     fx      want_x, want_y;              /* where the object ball should head: the pocket, or its mirror image */
 } cpu_plan_t;
 
+/* PRO: a way to reach a hidden ball */
+typedef struct { fx dx, dy, power, side; int score; int8_t id, wall; uint8_t elev; bool kick; } cpu_esc_t;
+
 typedef struct { fx vx, vy, px, py, cosv; int total_px, clen_px, len_px; fx ap; } pot_geom_t;   /* ap: how squarely it meets the pocket */
 
 /* PRO: a shot it is weighing up */
@@ -81,6 +84,8 @@ typedef struct {
     bool     have_curl; int8_t curl_pocket, curl_dir; cpu_plan_t curl;
     uint8_t  n_bank; int8_t bank_pocket[CPU_BANKS]; int bank_score[CPU_BANKS]; cpu_plan_t bank[CPU_BANKS];
     bool     have_push; cpu_plan_t push_plan;
+    cpu_esc_t esc[2];                    /* the best two ways to reach a hidden ball (score 0: none) */
+    int8_t   esc_id; bool tested;
     uint8_t  n_cand, looked; uint16_t scan;               /* the pots it is weighing up; how far it has got round the table */
     cpu_cand_t cand[CPU_CANDS];
     int      best_val; int8_t best_cand; fx best_top, best_power, alt_top;   /* the best shot read so far */
