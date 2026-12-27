@@ -726,6 +726,8 @@ CHANGES
 - Link games ride out a break: 12 seconds to get back, a LINK DOWN message, and lost moves said again. A
   console left on its own goes back to the menu. Quicker reconnects over the cable and over Wi-Fi.
 - The adapter ignores flicks shorter than 8 us on the console's lines (level shifter boards made them).
+- The adapters: a message that came early while the console was busy could be handed over twice, or lock the two
+  adapters up until they were paired again (firmware v1.2.1, MD-Link's chan.c).
 - Saves: two copies kept, nothing written over saves that couldn't be read, OPTIONS > MEMORY > RECOVER SAVES,
   and backups on the link page.
 - CPU: PRO looks for a way to hidden balls (past the edge, curl, cushions), no more wild swings close to the
