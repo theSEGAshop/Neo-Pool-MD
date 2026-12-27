@@ -99,6 +99,7 @@ bool items_open(void)
 }
 
 bool items_ok(void) { return ok; }
+uint16_t items_top(void) { return ok && size_code == 2 ? (uint16_t)(ITEM_SRAM_BASE + used) : 0; }
 uint16_t items_free(void) { if (!ok) return 0; const uint32_t f = (uint32_t)(end - ITEM_SRAM_BASE) - used; return f > ITEM_HDR ? (uint16_t)(f - ITEM_HDR) : 0; }
 int items_count(void) { return n_items; }
 const item_t *items_at(int k) { return k >= 0 && k < n_items ? &dir[k] : 0; }

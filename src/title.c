@@ -29,7 +29,7 @@ static bool ring_on;
 static bool panel_tall;               /* the stats/name screens' taller panel is drawn (set_panel) */
 typedef enum { TS_MENU, TS_PLAYERS, TS_STATS, TS_NAME, TS_OPTIONS, TS_MUSIC, TS_LIBRARY, TS_GENRE,
                TS_NEW, TS_PASS, TS_EDIT, TS_MEMORY, TS_DELETE, TS_SURE, TS_LINK, TS_NET, TS_INTRO,
-               TS_REWARDS, TS_ITEMS, TS_TSETUP, TS_TTABLE, TS_SAVEBAD, TS_RECOVER } tscreen_t;
+               TS_REWARDS, TS_ITEMS, TS_TSETUP, TS_TTABLE, TS_SAVEBAD, TS_RECOVER, TS_SAVETEST } tscreen_t;
 static tscreen_t screen;
 static u8 bad_row;                    /* SAVES COULDN'T BE READ: the row chosen, and what TRY AGAIN said */
 static const char *bad_msg;
@@ -159,7 +159,8 @@ static void hi_update(bool ring)
     /* amber -> gold -> white-hot -> back (MD 0BGR), and a stutter of 2-3 bright flashes every few seconds (they
        used to blink near-black, which on a screenshot looked like the wrong colour) */
     static const u16 glow[8] = { 0x004E, 0x006E, 0x028E, 0x02AE, 0x04CE, 0x08EE, 0x04CE, 0x02AE };
-    u16 col[1] = { glow[(t >> 3) & 7] };
+    static u16 col[1];                                /* static: the queued DMA reads it later, at the vblank (on the stack it was gone by then: near-black text) */
+    col[0] = glow[(t >> 3) & 7];
     const u16 f = t % 337;
     if (f == 40 || f == 46 || f == 220 || f == 224 || f == 230) col[0] = 0x0EEE;
     static const u16 shadow[1] = { 0x0420 };
@@ -1741,7 +1742,11 @@ static void draw_savebad(void)
     put_centre(17, desc[bad_row][0]); put_centre(18, desc[bad_row][1]);
     if (bad_msg) put_centre_hi(19, bad_msg); else put_line(19, "");
     put_centre(TALL_LABEL, "LINK PAGE BACKUP? USE REWARDS");
+    #ifdef NP_LINKDBG
+    put_line(25, "UP/DOWN SELECT  A CHOOSE  C TEST");
+#else
     put_line(25, "UP/DOWN SELECT  A CHOOSE");
+#endif
     put_line(27, "");
 }
 
@@ -1785,21 +1790,62 @@ static void draw_recover(void)
     put_line(27, "            B BACK");
 }
 
+#ifdef NP_LINKDBG
+#define MEM_ROWS 4
+savetest_t svt;
+static const char *svt_word(u8 st, u8 fill, u16 seq)
+{
+    static char w[24];
+    if (st == BK_GOOD) mini_snprintf(w, sizeof w, "GOOD, NUMBER %u", (unsigned)seq);
+    else if (st == BK_EMPTY) mini_snprintf(w, sizeof w, "EMPTY (ALL %s)", fill ? "FF" : "00");
+    else return st == BK_DAMAGED ? "DAMAGED" : st == BK_OLD ? "OTHER VERSION" : "UNREADABLE";
+    return w;
+}
+static void draw_savetest(void)
+{
+    char l[48];
+    put_centre(8, "SAVE TEST");
+    put_line(9, "    WHEN THE CONSOLE STARTED:");
+    for (u8 b = 0; b < 2; b++) {
+        mini_snprintf(l, sizeof l, "    COPY %c: %s", 'A' + b, svt_word(svt.bank[b], svt.bfill[b], svt.seq[b]));
+        if (svt.bank[b] == BK_GOOD || svt.bank[b] == BK_EMPTY) put_line((u16)(10 + b), l); else put_hi((u16)(10 + b), l);
+    }
+    if (svt.res == SV_BLANK) mini_snprintf(l, sizeof l, "    TEST  : BLANK (ALL %c%c)", "0123456789ABCDEF"[svt.fill >> 4], "0123456789ABCDEF"[svt.fill & 15]);
+    else mini_snprintf(l, sizeof l, "    TEST  : %u%c RIGHT", (unsigned)svt.pct, '%');
+    put_line(12, l);
+    put_line(13, "");
+    put_centre_hi(14, svt.res == SV_KEPT ? "THE MEMORY KEPT EVERYTHING" : svt.res == SV_BLANK ? "NOT WRITTEN YET, OR WIPED" :
+                      svt.res == SV_FADED ? "THE MEMORY HAS FADED" : "NOT WRITTEN YET, OR LOST");
+    put_line(15, "");
+    put_centre(16, "A WRITES THE TEST DATA. THEN");
+    put_centre(17, "RESET, OR POWER OFF, AND LOOK");
+    put_centre(18, "HERE AGAIN");
+    if (svt.wrote == SW_NONE) put_line(19, "");
+    else put_centre_hi(19, svt.wrote == SW_OK ? "WRITTEN AND READ BACK: GOOD" : svt.wrote == SW_BAD ? "WRITTEN BUT READ BACK WRONG" : "NO ROOM (REWARD ITEMS)");
+    put_centre(TALL_LABEL, "OPTIONS > MEMORY > SAVE TEST");
+    put_line(25, "A WRITE THE TEST DATA");
+    put_line(27, "            B BACK");
+}
+#else
+#define MEM_ROWS 3
+#endif
+
 static void draw_memory(const save_t *sv)
 {
     char l[48], nm[NAME_LEN + 1];
     put_centre(8, "MEMORY");
-    static const char *const rows[3] = { "DELETE A SAVE", "WIPE ALL SAVES", "RECOVER SAVES" };
-    for (u8 r = 0; r < 3; r++) { mini_snprintf(l, sizeof l, "    %c%s", opt_row == r ? '>' : ' ', rows[r]); put_line(9 + r, l); }
+    static const char *const rows[4] = { "DELETE A SAVE", "WIPE ALL SAVES", "RECOVER SAVES", "SAVE TEST" };
+    for (u8 r = 0; r < MEM_ROWS; r++) { mini_snprintf(l, sizeof l, "    %c%s", opt_row == r ? '>' : ' ', rows[r]); put_line(9 + r, l); }
     /* every row written once a frame (blanking a row and then writing it again made the text flicker) */
-    put_line(12, ""); put_line(15, ""); put_line(18, "");
+    if (MEM_ROWS < 4) put_line(12, "");
+    put_line(15, ""); put_line(18, "");
     mini_snprintf(l, sizeof l, "%d OF %d SAVES IN USE", save_count(sv), NUM_PROFILES);
     put_centre_hi(13, l);
     if (sv->master < NUM_PROFILES) { name_of(sv, sv->master, nm); mini_snprintf(l, sizeof l, "MASTER SAVE: %s", nm); put_centre_hi(14, l); }
     else put_line(14, "");
-    put_centre_hi(16, opt_row == 0 ? "THE MASTER CAN DELETE ANY SAVE" : opt_row == 1 ? "EVERY SAVE AND ITS STATS" : "BOTH COPIES OF THE SAVES:");
-    put_centre_hi(17, opt_row == 0 ? "WITHOUT THAT PLAYER'S PASSCODE" : opt_row == 1 ? "MUSIC AND GAME RULES ARE KEPT" : "TAKE BACK AN EARLIER ONE");
-    put_centre_hi(19, "NEEDS THE MASTER PASSCODE");
+    put_centre_hi(16, opt_row == 0 ? "THE MASTER CAN DELETE ANY SAVE" : opt_row == 1 ? "EVERY SAVE AND ITS STATS" : opt_row == 2 ? "BOTH COPIES OF THE SAVES:" : "DOES THE CARTRIDGE'S MEMORY");
+    put_centre_hi(17, opt_row == 0 ? "WITHOUT THAT PLAYER'S PASSCODE" : opt_row == 1 ? "MUSIC AND GAME RULES ARE KEPT" : opt_row == 2 ? "TAKE BACK AN EARLIER ONE" : "KEEP WHAT IT IS GIVEN?");
+    if (opt_row < 3) put_centre_hi(19, "NEEDS THE MASTER PASSCODE"); else put_line(19, "");
     put_centre(TALL_LABEL, "OPTIONS > MEMORY");
     put_line(25, "UP/DOWN SELECT  A CHOOSE");
     put_line(27, "            B BACK");
@@ -2144,12 +2190,15 @@ bool title_frame(u16 pressed, save_t *sv)
         }
         break; }
     case TS_MEMORY:
-        if (opt_row > 2) opt_row = 0;
-        if (pressed & K_UP)   { opt_row = (u8)((opt_row + 2) % 3); sfx_ui(UI_MOVE); }
-        if (pressed & K_DOWN) { opt_row = (u8)((opt_row + 1) % 3); sfx_ui(UI_MOVE); }
+        if (opt_row >= MEM_ROWS) opt_row = 0;
+        if (pressed & K_UP)   { opt_row = (u8)((opt_row + MEM_ROWS - 1) % MEM_ROWS); sfx_ui(UI_MOVE); }
+        if (pressed & K_DOWN) { opt_row = (u8)((opt_row + 1) % MEM_ROWS); sfx_ui(UI_MOVE); }
         if (pressed & K_B) { sfx_ui(UI_MOVE); opt_row = 1; go(TS_OPTIONS); break; }
         if (pressed & (K_A | K_START)) {
             if (opt_row == 2) { sfx_ui(UI_SELECT); rec_open(FALSE); break; }
+#ifdef NP_LINKDBG
+            if (opt_row == 3) { sfx_ui(UI_SELECT); svt.wrote = SW_NONE; go(TS_SAVETEST); break; }
+#endif
             if (!save_count(sv)) { sfx_ui(UI_CHANGE); break; }
             sfx_ui(UI_SELECT);
             if (opt_row == 0) { del_row = 0; go(TS_DELETE); }
@@ -2157,6 +2206,9 @@ bool title_frame(u16 pressed, save_t *sv)
         }
         break;
     case TS_SAVEBAD:
+#ifdef NP_LINKDBG
+        if (pressed & K_C) { sfx_ui(UI_SELECT); svt.wrote = SW_NONE; go(TS_SAVETEST); break; }
+#endif
         if (pressed & K_UP)   { bad_row = (u8)((bad_row + 2) % 3); bad_msg = 0; sfx_ui(UI_MOVE); }
         if (pressed & K_DOWN) { bad_row = (u8)((bad_row + 1) % 3); bad_msg = 0; sfx_ui(UI_MOVE); }
         if (pressed & (K_A | K_START)) {
@@ -2169,6 +2221,12 @@ bool title_frame(u16 pressed, save_t *sv)
             else { sure_act = SA_FRESH; sure_row = 0; go(TS_SURE); }
         }
         break;
+#ifdef NP_LINKDBG
+    case TS_SAVETEST:
+        if (pressed & K_B) { sfx_ui(UI_MOVE); if (save_locked()) go(TS_SAVEBAD); else { opt_row = 3; go(TS_MEMORY); } break; }
+        if (pressed & K_A) { savetest_write(&svt, items_top()); sfx_ui(svt.wrote == SW_OK ? UI_SELECT : UI_CHANGE); }
+        break;
+#endif
     case TS_RECOVER:
         if (pressed & (K_UP | K_DOWN)) { rec_row ^= 1; sfx_ui(UI_MOVE); }
         if (pressed & K_B) { sfx_ui(UI_MOVE); if (rec_from_bad) go(TS_SAVEBAD); else { opt_row = 2; go(TS_MEMORY); } break; }
@@ -2345,6 +2403,9 @@ bool title_frame(u16 pressed, save_t *sv)
     case TS_TTABLE: draw_ttable(sv); break;
     case TS_SAVEBAD: draw_savebad(); break;
     case TS_RECOVER: draw_recover(); break;
+#ifdef NP_LINKDBG
+    case TS_SAVETEST: draw_savetest(); break;
+#endif
     default: draw_name(); break;
     }
     return FALSE;

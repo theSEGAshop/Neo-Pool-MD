@@ -43,6 +43,7 @@
 #include "items.h"
 #include "demo.h"
 #include "linkdbg.h"
+#include "savetest.h"
 #include "link_md.h"
 #include "tourney.h"
 
@@ -2624,6 +2625,9 @@ static void aim_watch(void)
 static void app_init(void)
 {
     save_load(&save);                                  /* profiles, stats, last settings (blank SRAM: defaults) */
+#ifdef NP_LINKDBG
+    savetest_boot(&svt);                               /* SAVE TEST: the save memory as the cartridge gave it back */
+#endif
     tourney = save.tn;                                 /* a tournament left part-way: carried on from its table */
     tourney.playing = FALSE;
     if (tourney.on && (tourney.n < 2 || tourney.n > TN_MAX || tourney.nm > TN_MATCHES || tourney.cur > tourney.nm)) tourney.on = FALSE;

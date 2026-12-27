@@ -39,4 +39,8 @@ extern bool debug_mode;
 /* TRUE on the screens the idle demo may start from (the main menu and the options screens) */
 bool title_idle_screen(void);
 
+#ifdef NP_LINKDBG
+#include "savetest.h"
+extern savetest_t svt;                    /* SAVE TEST (title.c) */
+#endif
 #endif

@@ -67,6 +67,7 @@ int  items_add_owner(uint8_t id, uint8_t slot);              /* IP_HAD if kept, 
 int  items_put(uint8_t id, uint8_t type, uint8_t slot, const char *name, const uint8_t *data, uint16_t len);
 void items_drop_owner(uint8_t slot);      /* a save erased */
 void items_wipe(void);                    /* every item gone */
+uint16_t items_top(void);                 /* the SRAM offset where the store's items end, on a 32 KB SRAM (0: smaller, or none) */
 uint16_t items_fletcher(const uint8_t *p, uint16_t n);
 
 /* the stats the page's milestones look at, for one save */
