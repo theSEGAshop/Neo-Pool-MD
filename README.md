@@ -375,6 +375,8 @@ UNPLUG THE PAD FROM PORT 2
 The link starts automatically once Port 2 is clear.
 Port 2 is checked on opening, then every second while not connected.
 
+To check an adapter and its lead without the game, use MD-Link Adapter Test Software, from the link page (Test the adapter and its lead).
+
 
 ### 12. Demo Mode
 
@@ -720,6 +722,19 @@ Enjoy!
 
 CHANGES
 -------
+2026-12-27 - V1.2.0
+- Link games ride out a break: 12 seconds to get back, a LINK DOWN message, and lost moves said again. A
+  console left on its own goes back to the menu. Quicker reconnects over the cable and over Wi-Fi.
+- The adapter ignores flicks shorter than 8 us on the console's lines (level shifter boards made them).
+- Saves: two copies kept, nothing written over saves that couldn't be read, OPTIONS > MEMORY > RECOVER SAVES,
+  and backups on the link page.
+- CPU: PRO looks for a way to hidden balls (past the edge, curl, cushions), no more wild swings close to the
+  ball, English 8-ball uses each CPU's own level.
+- Highlighted text no longer turns near-black.
+- Debug build (-DNP_LINKDBG): the link recorder and last report, STRESS TEST, LINE TEST (src/linetest.c: the
+  adapter's six wires one at a time, or one over and over) and SAVE TEST (src/savetest.c).
+- The link page: several adapters remembered, and MD-Link Adapter Test Software to download (MD-Link's testrom/).
+
 2026-12-12 - the link adapter moved to MD-Link
 - The adapter's code and firmware now live in https://github.com/theSEGAshop/MD-Link, shared with Neo-Pool SMS,
   MDMC and MSMC: the one place to change the adapter. adapter/ keeps this game's link page (web/) and

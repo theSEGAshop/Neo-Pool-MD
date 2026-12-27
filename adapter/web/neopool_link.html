@@ -49,6 +49,8 @@ input:focus-visible, select:focus-visible, button:focus-visible, .ball:focus-vis
 button { font: 600 16px var(--head); letter-spacing: .02em; padding: 10px 16px; border-radius: 999px; border: 0; cursor: pointer;
   color: #1b1405; background: var(--one); box-shadow: 0 2px 0 rgba(0,0,0,.35); }
 button.plain { background: transparent; color: var(--ivory); box-shadow: inset 0 0 0 1px rgba(242,236,221,.45); }
+a.plain { display: inline-block; font: 600 16px var(--head); letter-spacing: .02em; padding: 10px 16px; border-radius: 999px; text-decoration: none; color: var(--ivory); box-shadow: inset 0 0 0 1px rgba(242,236,221,.45); }
+a.plain:focus-visible { outline: 3px solid var(--chalk); outline-offset: 2px; }
 button.red { background: var(--three); color: var(--ivory); }
 button:disabled { opacity: .45; cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
@@ -206,6 +208,13 @@ footer a { color: var(--chalk); }
         </div>
         <div class="otabar" id="otaBar" hidden><span id="otaFill"></span></div>
         <div class="note" id="otaNote" role="status"></div>
+      </details>
+      <details id="testBox">
+        <summary>Test the adapter and its lead</summary>
+        <p>A Mega Drive program that checks the adapter and every wire in its lead. Put it on your flash cart, plug the adapter into port 2 and choose <b>LINE TEST</b>: it tries the six wires one at a time, names any that is broken, loose, swapped or touching another, and shows which hole of the plug it is.</p>
+        <p>It also has a link test and a stress test for two consoles, and an oscilloscope that draws the signals on the wires.</p>
+        <div class="actions"><a class="plain" id="aTest" href="md-link-test.bin" download="md-link-test.bin">Download the test program</a></div>
+        <p class="quiet">LINE TEST needs firmware from 27 December 2026 or later on the adapter. With an older one every wire says NO ANSWER: update the adapter first.</p>
       </details>
       <details>
         <summary>More settings</summary>

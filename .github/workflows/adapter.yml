@@ -5,6 +5,7 @@
 #                             build with the two-slot layout (MD-Link's pico/make_ab_uf2.py: partition table, firmware
 #                             in slot A, all "absolute" blocks)
 #   npl_adapter_picow.uf2     the same for the original Pico W
+#   md-link-test.bin          MD-Link Adapter Test Software, a Mega Drive ROM (MD-Link's testrom/)
 #   npl_emu.js, npl_emu.wasm  the emulator, for "This browser"
 #   neopool.bin               the game, if adapter/web/neopool.bin is in the repository (out/ isn't); without
 #                             it, browser players choose the game file themselves
@@ -49,7 +50,8 @@ jobs:
           git clone --depth 1 https://github.com/theSEGAshop/MD-Link "$RUNNER_TEMP/md-link"
           sh "$RUNNER_TEMP/md-link/tools/install.sh" adapter
           cp adapter/firmware/npl_adapter.uf2 adapter/firmware/npl_adapter_picow.uf2 .   # built by MD-Link's workflow
-          ls -l npl_adapter.uf2 npl_adapter_picow.uf2
+          cp "$RUNNER_TEMP/md-link/testrom/md-link-test.bin" .                           # the adapter test ROM
+          ls -l npl_adapter.uf2 npl_adapter_picow.uf2 md-link-test.bin
 
       # The firmware has NO Wi-Fi settings or adapter key in it (the page adds them, in the browser): fail the job
       # if a block in either board's settings sector (the last 4 KB of 4 MB / of 2 MB) ever shows up.
@@ -129,6 +131,7 @@ jobs:
           path: |
             npl_adapter.uf2
             npl_adapter_picow.uf2
+            md-link-test.bin
 
       - name: Release (tags adapter-v*)
         if: startsWith(github.ref, 'refs/tags/adapter-v')
@@ -186,7 +189,7 @@ jobs:
             cp adapter/web/neopool_link.html "$dest/index.html"
             cp adapter/web/neopool_link.html "$dest/neopool_link.html"
             cp adapter/web/npl_items.js "$dest/"
-            cp art/npl_adapter/npl_adapter.uf2 art/npl_adapter/npl_adapter_picow.uf2 art/npl_emu/npl_emu.js art/npl_emu/npl_emu.wasm "$dest/"
+            cp art/npl_adapter/npl_adapter.uf2 art/npl_adapter/npl_adapter_picow.uf2 art/npl_adapter/md-link-test.bin art/npl_emu/npl_emu.js art/npl_emu/npl_emu.wasm "$dest/"
             if [ -f adapter/web/neopool.bin ]; then cp adapter/web/neopool.bin "$dest/"; fi
           done
           ls -lR site

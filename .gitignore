@@ -50,6 +50,7 @@ adapter/bridge.[ch]
 adapter/chan.[ch]
 adapter/npl_sec.[ch]
 adapter/npl_ota.[ch]
+adapter/linetest.[ch]
 adapter/npsm.[ch]
 adapter/npsm_proto.h
 adapter/link/
