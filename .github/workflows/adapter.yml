@@ -115,13 +115,13 @@ jobs:
           elif [ "$rc" != 0 ]; then exit "$rc"; fi
           git checkout -q -B keep-uf2 FETCH_HEAD
           changed=0
-          for f in npl_adapter.uf2 npl_adapter_picow.uf2; do
+          for f in npl_adapter.uf2 npl_adapter_picow.uf2 md-link-test.bin; do
             if ! cmp -s "$f" "adapter/web/$f"; then cp "$f" "adapter/web/$f"; git add "adapter/web/$f"; changed=1; fi
           done
           if [ "$changed" = 1 ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "adapter: rebuilt npl_adapter.uf2 / npl_adapter_picow.uf2 (no settings) [skip ci]"
+            git commit -m "adapter: npl_adapter.uf2 / npl_adapter_picow.uf2 (no settings) and md-link-test.bin from MD-Link [skip ci]"
             git push origin HEAD:main
           fi
 
