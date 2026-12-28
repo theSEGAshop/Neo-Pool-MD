@@ -143,8 +143,13 @@ h2 .num.three { background: #C8102E; color: var(--ivory); }
 .rlist li.got { color: var(--ivory); } .rlist li.got::before { background: var(--one); box-shadow: 0 0 6px var(--one); }
 .rlist li.new { color: var(--ivory); font-weight: 600; } .rlist li.new::before { background: #48D17A; box-shadow: 0 0 8px #48D17A; }
 .rlist li small { display: block; color: var(--ivory-dim); font-weight: 400; }
-footer { padding: 0 32px 24px; font-size: 13px; color: var(--ivory-dim); }
-footer a { color: var(--chalk); }
+.page-note { padding: 0 32px; font-size: 13px; color: var(--ivory-dim); }
+.page-note a { color: var(--chalk); }
+footer { margin: 24px 0 0; padding: 18px 32px 24px; border-top: 1px solid rgba(255,255,255,.16); text-align: center;
+  font: 13px/1.6 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; color: inherit; }
+footer p { margin: 0 auto 6px; max-width: 110ch; opacity: .78; }
+footer .links { opacity: 1; font-size: 14px; }
+footer a { color: inherit; font-weight: 600; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -273,9 +278,14 @@ footer a { color: var(--chalk); }
       </div>
     </section>
   </main>
-  <footer>Players and moves pass through a free public message server, where others could see them. Use a name you're happy to share. Your Wi-Fi details never leave your adapter.
+  <div class="page-note">Players and moves pass through a free public message server, where others could see them. Use a name you're happy to share. Your Wi-Fi details never leave your adapter.
     Pairings are secured automatically: each pair of adapters signs its messages with a key only those two players' pages worked out, so nobody else can join in or change a move.
-    <br>The browser version runs on <a href="https://github.com/ekeeke/Genesis-Plus-GX">Genesis Plus GX</a> by Charles MacDonald and Eke-Eke (free for non-commercial use).</footer>
+    <br>The browser version runs on <a href="https://github.com/ekeeke/Genesis-Plus-GX">Genesis Plus GX</a> by Charles MacDonald and Eke-Eke (free for non-commercial use).</div>
+  <footer>
+    <p class="links">More from MD-Link: <a href="https://thesegashop.github.io/Neo-Pool-MS/">Neo-Pool MS Link</a> &middot; <a href="https://thesegashop.github.io/MD-Holdem/">MD Hold'em</a> &middot; <a href="https://thesegashop.github.io/MD-Link/">MD-Link ROM Patcher</a></p>
+    <p>Free, as is, no warranty. Use at your own risk: TSS Studios accepts no liability for any loss or damage.</p>
+    <p>Unofficial fan project, not affiliated with SEGA or any other company. Trademarks belong to their owners.</p>
+  </footer>
 </div>
 
 <script src="npl_items.js"></script>
